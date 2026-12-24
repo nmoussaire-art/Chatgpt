@@ -79,11 +79,19 @@ data class MerchantWithCategory(
     val categoryIcon: String?,
 )
 
-/** Raw row joined with its category, for display. */
+/** Raw row joined with its category and AED value. Totals must use [spendMinor], never tx.amountMinor. */
 data class TransactionWithCategory(
     val tx: TransactionEntity,
     val category: Category?,
-)
+    val aed: AedAmount = Fx.byRate(tx),
+) {
+    /** Contribution to spending in AED. Refunds are negative, so sums are net like the card statement. */
+    val spendMinor: Long get() = aed.minor
+
+    val isRefund: Boolean get() = tx.amountMinor < 0
+
+    val isForeign: Boolean get() = tx.currency != HOME_CURRENCY
+}
 
 object DefaultCategories {
     val all = listOf(

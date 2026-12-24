@@ -48,18 +48,9 @@ interface TransactionDao {
     )
     suspend fun deleteNonExpenses(): Int
 
-    @Query(
-        """
-        SELECT t.merchant AS merchant, COUNT(*) AS transactionCount,
-            SUM(CASE WHEN t.amountMinor > 0 THEN t.amountMinor ELSE 0 END) AS totalSpent,
-            t.categoryId AS categoryId, c.name AS categoryName, c.icon AS categoryIcon
-        FROM transactions t LEFT JOIN categories c ON t.categoryId = c.id
-        WHERE t.merchant IS NOT NULL AND t.merchant != ''
-        GROUP BY LOWER(TRIM(t.merchant))
-        ORDER BY transactionCount DESC
-        """
-    )
-    fun merchantsWithCategories(): Flow<List<MerchantWithCategory>>
+    /** Returns 0 if another row already has [dedupeKey]. */
+    @Query("UPDATE OR IGNORE transactions SET amountMinor = :amountMinor, currency = :currency, merchant = :merchant, dedupeKey = :dedupeKey WHERE id = :id")
+    suspend fun correct(id: Long, amountMinor: Long, currency: String, merchant: String?, dedupeKey: String): Int
 
     @Query("SELECT COUNT(*) FROM transactions")
     fun totalCount(): Flow<Int>

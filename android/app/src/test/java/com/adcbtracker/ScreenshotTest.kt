@@ -69,6 +69,10 @@ class ScreenshotTest {
             "sms",
             ParsedTransaction("XX1332", 348945L, "AED", "AIR CANADA", "TORONTO-CA", cycleStart.atTime(LocalTime.of(10, 5)), 4_800_000L, "seed oneoff"),
         )
+        app.repo.ingestParsed("sms", ParsedTransaction("XX1332", 10_000L, "USD", "OPENAI", "SAN FRANCISCO-US", today.minusDays(1).atTime(20, 5), null, "seed usd"))
+        app.repo.ingestParsed("sms", ParsedTransaction("XX1332", 4_250L, "CAD", "TIM HORTONS", "MONTREAL-CA", today.minusDays(1).atTime(21, 5), null, "seed cad"))
+        app.repo.ingestParsed("sms", ParsedTransaction("XXX1332", -2_500L, "AED", "MAX", "DUBAI-AE", today.minusDays(1).atTime(18, 57), null, "seed refund"))
+        app.repo.ingestParsed("sms", ParsedTransaction("XXX1332", 235_500L, "AED", "AIRBNB", "GB", today.minusDays(1).atTime(16, 53), null, "+2.99% foreign txn fee"))
         com.adcbtracker.data.Prefs.setCycleBudgetMinor(app, 1_500_000L)
     }
 
@@ -97,7 +101,7 @@ class ScreenshotTest {
         compose.waitUntil(5000) { compose.onAllNodesWithText("Daily spending").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("need a category", substring = true).performClick()
         shot("7_uncategorized_sheet")
-        compose.onAllNodesWithText("NOON").onFirst().performClick()
+        compose.onAllNodesWithText("AIR CANADA").onFirst().performClick()
         shot("8_transaction_sheet")
     }
 
@@ -108,6 +112,8 @@ class ScreenshotTest {
         shot("1_home")
         compose.onAllNodesWithText("Yesterday").onFirst().performClick()
         shot("2_home_day_sheet")
+        compose.onAllNodesWithText("AIRBNB").onFirst().performClick()
+        shot("2b_foreign_transaction")
     }
 
     @Test
@@ -140,7 +146,7 @@ class ScreenshotTest {
         compose.onAllNodesWithText("Categories").onFirst().performClick()
         shot("5_categories")
         compose.onAllNodesWithText("Settings").onFirst().performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Billing cycle"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Import from SMS"))
         shot("6_settings")
     }
 }

@@ -3,6 +3,8 @@ package com.adcbtracker.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +60,7 @@ import com.adcbtracker.data.UAE_ZONE
 import com.adcbtracker.parser.AdcbAlertParser
 import com.adcbtracker.ui.components.CategoryBadge
 import com.adcbtracker.ui.components.EmptyState
+import com.adcbtracker.ui.components.aedLabel
 import com.adcbtracker.ui.components.formatMoney
 import com.adcbtracker.ui.components.relativeDayLabel
 import com.adcbtracker.ui.theme.Amber
@@ -194,12 +197,14 @@ private fun TransactionCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    formatMoney(tx.amountMinor, tx.currency),
+                    aedLabel(item),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Emerald,
                 )
-                if (tx.amountMinor >= largeThresholdMinor) Text("⚠️ Large expense", style = MaterialTheme.typography.labelSmall, color = Amber)
+                if (item.isRefund) Text("↩ Refund", style = MaterialTheme.typography.labelSmall, color = Emerald)
+                if (item.isForeign) Text(formatMoney(tx.amountMinor, tx.currency), style = MaterialTheme.typography.labelSmall, color = TextMid)
+                if (item.aed.minor >= largeThresholdMinor) Text("⚠️ Large expense", style = MaterialTheme.typography.labelSmall, color = Amber)
                 else tx.cardId?.let { Text("Card $it", style = MaterialTheme.typography.labelSmall, color = TextMid) }
             }
         }
@@ -276,8 +281,8 @@ private fun AddTransactionDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("AED", "USD", "EUR", "GBP").forEach { c ->
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("AED", "USD", "CAD", "EUR", "GBP", "SAR").forEach { c ->
                         FilterChip(selected = currency == c, onClick = { currency = c }, label = { Text(c) })
                     }
                 }

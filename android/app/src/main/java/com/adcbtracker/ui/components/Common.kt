@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.adcbtracker.data.AedAmount
 import com.adcbtracker.data.Category
 import com.adcbtracker.data.TransactionWithCategory
 import com.adcbtracker.data.UAE_ZONE
@@ -48,8 +49,16 @@ fun formatMoney(minor: Long, currency: String = "AED"): String {
     return "$currency $sign$whole.${"%02d".format(abs % 100)}"
 }
 
+/** AED value of a transaction; "≈" marks one converted with an exchange rate. */
+fun aedLabel(item: TransactionWithCategory): String = when (item.aed.source) {
+    AedAmount.Source.AED, AedAmount.Source.LIMIT -> formatMoney(item.aed.minor)
+    AedAmount.Source.RATE -> "≈ ${formatMoney(item.aed.minor)}"
+    AedAmount.Source.UNKNOWN -> "No rate set"
+}
+
 /** Compact form for tight spaces, e.g. "1.2k". */
 fun formatCompact(minor: Long): String {
+    if (minor < 0) return "-" + formatCompact(-minor)
     val v = minor / 100.0
     return when {
         v >= 10_000 -> String.format(Locale.US, "%.0fk", v / 1000)
@@ -136,7 +145,7 @@ fun TransactionRow(
     onClick: (() -> Unit)? = null,
 ) {
     val tx = item.tx
-    val isLarge = tx.amountMinor >= largeThresholdMinor
+    val isLarge = item.aed.minor >= largeThresholdMinor
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -163,11 +172,13 @@ fun TransactionRow(
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                formatMoney(tx.amountMinor, tx.currency),
+                aedLabel(item),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (tx.amountMinor < 0) Emerald else MaterialTheme.colorScheme.onSurface,
             )
+            if (item.isRefund) Text("↩ Refund", style = MaterialTheme.typography.labelSmall, color = Emerald)
+            if (item.isForeign) Text(formatMoney(tx.amountMinor, tx.currency), style = MaterialTheme.typography.labelSmall, color = TextMid)
             if (isLarge) Text("⚠️ Large", style = MaterialTheme.typography.labelSmall, color = Amber)
         }
     }

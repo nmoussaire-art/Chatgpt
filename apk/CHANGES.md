@@ -3,6 +3,17 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
+## v2.6.0 (source only until signed)
+- Foreign purchases are converted to AED in every total. The charge is read from the drop in the
+  available limit when plausible, otherwise estimated with editable rates (Settings › Exchange rates).
+- The parser accepts any ISO currency; unlisted ones used to store the available limit as the amount.
+  Existing rows are re-read and corrected on start.
+- Recognises "Credit Card XXX1332 used for ..." (without "was") and imports skipped ones once after updating.
+- ADCB's foreign transaction fee (e.g. +2.99%) is added when the alert mentions it.
+- Refunds/reversals are subtracted from all totals and labelled.
+- Airbnb and order reference codes no longer create a new merchant each time.
+- SMS import lists messages that look like spending but could not be read.
+
 ## v2.5.1 (2026-10-04)
 - Fix: Daily pace readout lost its amounts at large font sizes; values now sit on their own line.
 - Projection explanation folded behind an ⓘ (tap the title or amount to show it).

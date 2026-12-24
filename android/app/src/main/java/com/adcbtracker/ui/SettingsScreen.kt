@@ -66,7 +66,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-const val APP_VERSION = "2.5.1"
+const val APP_VERSION = "2.6.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -79,6 +79,7 @@ fun SettingsScreen(vm: MainViewModel) {
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var lastCaptured by remember { mutableLongStateOf(Prefs.getLastCapturedTx(context)) }
     var importing by remember { mutableStateOf(false) }
+    var unrecognized by remember { mutableStateOf(emptyList<String>()) }
     var importResult by remember { mutableStateOf<String?>(null) }
     var thresholdText by remember(threshold) { mutableStateOf((threshold / 100).toString()) }
     var thresholdSaved by remember { mutableStateOf(false) }
@@ -101,6 +102,7 @@ fun SettingsScreen(vm: MainViewModel) {
             importing = false
             lastCaptured = Prefs.getLastCapturedTx(context)
             importResult = "Scanned ${r.scanned} messages · found ${r.matched} ADCB transactions · added ${r.imported} new."
+            unrecognized = r.unrecognized
         }
     }
 
@@ -200,6 +202,8 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        item { ExchangeRatesCard(vm) }
+
         item {
             AppCard {
                 SectionTitle("Import from SMS")
@@ -233,6 +237,18 @@ fun SettingsScreen(vm: MainViewModel) {
                 importResult?.let {
                     Spacer(Modifier.height(10.dp))
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = Emerald)
+                }
+                if (unrecognized.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "⚠ These look like card spending but couldn't be read, so they are not counted. ADCB may have changed its wording:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Amber,
+                    )
+                    unrecognized.forEach {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = TextMid)
+                    }
                 }
             }
         }
@@ -323,12 +339,12 @@ fun SettingsScreen(vm: MainViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Text("New in v$APP_VERSION:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "• New app icon\n" +
-                        "• Tap any transaction anywhere to change its category (one or all from that merchant)\n" +
-                        "• Tap a category to see and fix its transactions; Home flags uncategorized ones\n" +
-                        "• Smarter statement projection that ignores one-off big purchases\n" +
-                        "• Cycle budget with safe-to-spend per day, available credit on Home\n" +
-                        "• Large-expense notifications and a home-screen widget",
+                    "• Purchases in USD, CAD and other currencies are converted to AED in every total\n" +
+                        "• Fixed missing purchases such as Airbnb: ADCB's newest SMS wording is recognised, and skipped ones are added automatically\n" +
+                        "• ADCB's foreign transaction fee is included when the alert mentions it\n" +
+                        "• Refunds and reversals are now subtracted from your spending\n" +
+                        "• The original amount is still shown under the AED value\n" +
+                        "• Exchange rates can be changed in Settings",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
                 )
@@ -336,6 +352,46 @@ fun SettingsScreen(vm: MainViewModel) {
                 Text("🔒 All data stays on your device. No internet required.", style = MaterialTheme.typography.bodySmall, color = TextMid)
             }
         }
+    }
+}
+
+@Composable
+private fun ExchangeRatesCard(vm: MainViewModel) {
+    val rates by vm.shownRates.collectAsStateWithLifecycle()
+    var edits by remember { mutableStateOf(emptyMap<String, String>()) }
+    var saved by remember { mutableStateOf(false) }
+    AppCard {
+        SectionTitle("Exchange rates", "Used to convert foreign purchases to AED")
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "When ADCB's available limit shows what you were really charged, that is used instead. " +
+                "ADCB's foreign transaction fee is added when the alert mentions it. Clear a field to restore the built-in rate.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMid,
+        )
+        rates.forEach { (currency, rate) ->
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = edits[currency] ?: rate?.toString().orEmpty(),
+                onValueChange = { text ->
+                    edits = edits + (currency to text.filter { it.isDigit() || it == '.' })
+                    saved = false
+                },
+                label = { Text("1 $currency in AED") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            enabled = edits.values.all { it.isEmpty() || (it.toDoubleOrNull() ?: 0.0) > 0 },
+            onClick = {
+                vm.setRates(edits.mapValues { it.value.toDoubleOrNull() })
+                edits = emptyMap()
+                saved = true
+            },
+        ) { Text(if (saved) "Saved" else "Save rates") }
     }
 }
 
@@ -381,7 +437,6 @@ private fun ago(epochMillis: Long): String {
 private suspend fun exportCsv(context: Context, uri: Uri, vm: MainViewModel): Int = withContext(Dispatchers.IO) {
     val txs = vm.getAllForExport()
     if (txs.isEmpty()) return@withContext 0
-    val cats = vm.categories.value.associateBy { it.id }
     val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
     val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
     fun esc(s: String?): String {
@@ -389,14 +444,16 @@ private suspend fun exportCsv(context: Context, uri: Uri, vm: MainViewModel): In
         return if (v.contains(',') || v.contains('"') || v.contains('\n')) "\"" + v.replace("\"", "\"\"") + "\"" else v
     }
     context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { w ->
-        w.write("Date,Time,Merchant,Category,Amount,Currency,Card,Location,Available Limit\n")
-        txs.forEach { t ->
+        w.write("Date,Time,Merchant,Category,Amount,Currency,Amount AED,Card,Location,Available Limit\n")
+        txs.forEach { item ->
+            val t = item.tx
             val z = Instant.ofEpochMilli(t.tsEpochMillis).atZone(UAE_ZONE)
             w.write(
                 listOf(
                     z.format(dateFmt), z.format(timeFmt), esc(t.merchant ?: "Unknown"),
-                    esc(t.categoryId?.let(cats::get)?.name ?: "Uncategorized"),
-                    String.format(Locale.US, "%.2f", t.amountMinor / 100.0), t.currency, esc(t.cardId), esc(t.location),
+                    esc(item.category?.name ?: "Uncategorized"),
+                    String.format(Locale.US, "%.2f", t.amountMinor / 100.0), t.currency,
+                    String.format(Locale.US, "%.2f", item.aed.minor / 100.0), esc(t.cardId), esc(t.location),
                     t.avlCreditLimitMinor?.let { String.format(Locale.US, "%.2f", it / 100.0) } ?: "",
                 ).joinToString(",") + "\n"
             )

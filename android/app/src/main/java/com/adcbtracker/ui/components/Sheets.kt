@@ -44,11 +44,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.adcbtracker.data.AedAmount
 import com.adcbtracker.data.Category
 import com.adcbtracker.data.Cycle
 import com.adcbtracker.data.TransactionWithCategory
 import com.adcbtracker.data.UAE_ZONE
-import com.adcbtracker.data.spendMinor
 import com.adcbtracker.ui.theme.Coral
 import com.adcbtracker.ui.theme.Emerald
 import com.adcbtracker.ui.theme.Ink1
@@ -106,7 +106,7 @@ fun TransactionSheet(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(formatMoney(tx.amountMinor, tx.currency), style = MaterialTheme.typography.headlineMedium)
+                Text(aedLabel(item), style = MaterialTheme.typography.headlineMedium)
                 Text(
                     Instant.ofEpochMilli(tx.tsEpochMillis).atZone(UAE_ZONE)
                         .format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy · HH:mm", Locale.US)),
@@ -123,9 +123,24 @@ fun TransactionSheet(
                     .background(Ink2)
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
+                if (item.isRefund) DetailRow("Type", "Refund, subtracted from your spending")
+                if (item.isForeign) {
+                    DetailRow("Original amount", formatMoney(tx.amountMinor, tx.currency))
+                    val rate = (item.aed.minor - item.aed.feeMinor).toDouble() / tx.amountMinor
+                    DetailRow(
+                        "AED value",
+                        when (item.aed.source) {
+                            AedAmount.Source.LIMIT ->
+                                String.format(Locale.US, "Charged by ADCB, from your available limit (1 %s = %.4f AED)", tx.currency, rate)
+                            AedAmount.Source.UNKNOWN -> "Set a ${tx.currency} rate in Settings › Exchange rates"
+                            else -> String.format(Locale.US, "Estimated at 1 %s = %.4f AED. Change it in Settings.", tx.currency, rate)
+                        },
+                    )
+                }
+                if (item.aed.feeMinor != 0L) DetailRow("Includes foreign fee", formatMoney(item.aed.feeMinor))
                 tx.location?.let { DetailRow("Location", it) }
                 tx.cardId?.let { DetailRow("Card", it) }
-                tx.avlCreditLimitMinor?.let { DetailRow("Available limit after", formatMoney(it, tx.currency)) }
+                tx.avlCreditLimitMinor?.let { DetailRow("Available limit after", formatMoney(it)) }
                 DetailRow("Captured via", tx.source.replaceFirstChar { it.uppercase() })
             }
 
@@ -208,7 +223,7 @@ fun CategorySheet(
                     Text(cycle.label(), style = MaterialTheme.typography.bodySmall, color = TextMid)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(formatMoney(transactions.sumOf { it.tx.spendMinor }), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(formatMoney(transactions.sumOf { it.spendMinor }), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("${transactions.size} txn${if (transactions.size == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = TextMid)
                 }
             }

@@ -39,7 +39,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.adcbtracker.data.DaySummary
 import com.adcbtracker.data.TransactionWithCategory
-import com.adcbtracker.data.spendMinor
 import com.adcbtracker.ui.theme.Emerald
 import com.adcbtracker.ui.theme.Ink1
 import com.adcbtracker.ui.theme.Ink2
@@ -111,9 +110,9 @@ fun DayDetailSheet(
             }
 
             val txs = summary?.transactions.orEmpty()
-            val byCategory = txs.filter { it.tx.amountMinor > 0 }
-                .groupBy { it.category?.id }
-                .map { (_, l) -> l.first().category to l.sumOf { it.tx.spendMinor } }
+            val byCategory = txs.groupBy { it.category?.id }
+                .map { (_, l) -> l.first().category to l.sumOf { it.spendMinor } }
+                .filter { it.second > 0 }
                 .sortedByDescending { it.second }
             if (byCategory.size > 1) {
                 Spacer(Modifier.height(16.dp))
@@ -192,7 +191,7 @@ fun SpendingCalendar(
                             val intensity = if (amount > 0) 0.25f + 0.75f * (amount.toFloat() / max) else 0f
                             val bg = when {
                                 future -> Ink1
-                                amount == 0L -> Ink2
+                                amount <= 0L -> Ink2
                                 else -> Emerald.copy(alpha = intensity)
                             }
                             val isSelected = date == selected
@@ -228,7 +227,7 @@ fun SpendingCalendar(
                                     )
                                 }
                                 Text("${date.dayOfMonth}", style = MaterialTheme.typography.labelLarge, color = textColor)
-                                if (amount > 0) {
+                                if (amount != 0L) {
                                     Text(
                                         formatCompact(amount),
                                         style = MaterialTheme.typography.labelSmall,

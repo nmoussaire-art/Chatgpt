@@ -18,10 +18,11 @@ import com.adcbtracker.App
 import com.adcbtracker.MainActivity
 import com.adcbtracker.R
 import com.adcbtracker.data.Cycles
+import com.adcbtracker.data.HOME_CURRENCY
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.UAE_ZONE
-import com.adcbtracker.data.spendMinor
 import com.adcbtracker.data.toUaeDate
+import com.adcbtracker.parser.AdcbAlertParser
 import com.adcbtracker.parser.ParsedTransaction
 import com.adcbtracker.ui.components.formatMoney
 import kotlinx.coroutines.flow.first
@@ -53,8 +54,8 @@ object SpendWidget {
         val today = LocalDate.now(UAE_ZONE)
         val cycle = Cycles.cycleFor(today, Prefs.getCycleStartDay(context))
         val txs = app.repo.since(cycle.startMillis).first()
-        val todayTotal = txs.filter { it.tx.tsEpochMillis.toUaeDate() == today }.sumOf { it.tx.spendMinor }
-        val cycleTotal = txs.sumOf { it.tx.spendMinor }
+        val todayTotal = txs.filter { it.tx.tsEpochMillis.toUaeDate() == today }.sumOf { it.spendMinor }
+        val cycleTotal = txs.sumOf { it.spendMinor }
         val budget = Prefs.getCycleBudgetMinor(context)
         val daysLeft = cycle.lengthDays - cycle.dayIndex(today)
         val footer = when {
@@ -80,9 +81,11 @@ object SpendWidget {
 object LargeExpenseNotifier {
     private const val CHANNEL_ID = "large_expense"
 
-    fun maybeNotify(context: Context, p: ParsedTransaction) {
+    fun maybeNotify(context: Context, p: ParsedTransaction, rates: Map<String, Double>) {
         val threshold = Prefs.getLargeExpenseThresholdMinor(context)
-        if (!Prefs.getLargeExpenseNotify(context) || p.amountMinor < threshold) return
+        val rate = if (p.currency == HOME_CURRENCY) 1.0 else rates[p.currency] ?: 0.0
+        val aedMinor = Math.round(p.amountMinor * rate * (1 + AdcbAlertParser.foreignFeePercent(p.raw) / 100))
+        if (!Prefs.getLargeExpenseNotify(context) || aedMinor < threshold) return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -97,7 +100,10 @@ object LargeExpenseNotifier {
         )
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_spend)
-            .setContentTitle("Large expense: ${formatMoney(p.amountMinor, p.currency)}")
+            .setContentTitle(
+                "Large expense: ${formatMoney(p.amountMinor, p.currency)}" +
+                    if (p.currency == HOME_CURRENCY) "" else " (≈ ${formatMoney(aedMinor)})"
+            )
             .setContentText(listOfNotNull(p.merchant, p.location).joinToString(" · ").ifBlank { "Card ${p.cardId ?: ""}" })
             .setContentIntent(open)
             .setAutoCancel(true)

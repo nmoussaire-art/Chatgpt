@@ -1,9 +1,7 @@
 package com.adcbtracker.data
 
 import java.time.LocalDate
-
-/** Only positive amounts count as spending; reversals are stored as negatives. */
-val TransactionEntity.spendMinor: Long get() = if (amountMinor > 0) amountMinor else 0L
+import kotlin.math.abs
 
 data class DaySummary(
     val date: LocalDate,
@@ -54,7 +52,7 @@ object Stats {
             .map { (date, list) ->
                 DaySummary(
                     date = date,
-                    totalMinor = list.sumOf { it.tx.spendMinor },
+                    totalMinor = list.sumOf { it.spendMinor },
                     count = list.size,
                     transactions = list.sortedByDescending { it.tx.tsEpochMillis },
                 )
@@ -75,23 +73,24 @@ object Stats {
         val daily = LongArray(cycle.lengthDays)
         inCycle.forEach { t ->
             val idx = cycle.dayIndex(t.tx.tsEpochMillis.toUaeDate())
-            if (idx in daily.indices) daily[idx] += t.tx.spendMinor
+            if (idx in daily.indices) daily[idx] += t.spendMinor
         }
 
         val categories = inCycle.groupBy { it.category?.id }
-            .map { (_, list) -> CategoryTotal(list.first().category, list.sumOf { it.tx.spendMinor }, list.size) }
+            .map { (_, list) -> CategoryTotal(list.first().category, list.sumOf { it.spendMinor }, list.size) }
             .filter { it.totalMinor > 0 }
             .sortedByDescending { it.totalMinor }
 
-        val merchants = inCycle.filter { !it.tx.merchant.isNullOrBlank() && it.tx.amountMinor > 0 }
+        val merchants = inCycle.filter { !it.tx.merchant.isNullOrBlank() }
             .groupBy { TransactionRepository.normalizeMerchant(it.tx.merchant) }
             .map { (_, list) ->
-                MerchantTotal(list.first().tx.merchant!!.trim(), list.sumOf { it.tx.spendMinor }, list.size, list.first().category)
+                MerchantTotal(list.first().tx.merchant!!.trim(), list.sumOf { it.spendMinor }, list.size, list.first().category)
             }
+            .filter { it.totalMinor > 0 }
             .sortedByDescending { it.totalMinor }
             .take(5)
 
-        val biggest = inCycle.filter { it.tx.amountMinor > 0 }.sortedByDescending { it.tx.amountMinor }.take(5)
+        val biggest = inCycle.filter { it.spendMinor > 0 }.sortedByDescending { it.spendMinor }.take(5)
 
         // Average per weekday over the days of the cycle that have already happened.
         val lastCounted = minOf(today, cycle.lastDay)
@@ -108,7 +107,7 @@ object Stats {
 
         return CycleStats(
             cycle = cycle,
-            totalMinor = inCycle.sumOf { it.tx.spendMinor },
+            totalMinor = inCycle.sumOf { it.spendMinor },
             count = inCycle.size,
             dailyMinor = daily,
             categories = categories,
@@ -157,11 +156,12 @@ object Projections {
         oneOffThresholdMinor: Long,
     ): Projection {
         fun regular(list: List<TransactionWithCategory>) =
-            list.filter { it.tx.amountMinor in 1 until oneOffThresholdMinor }.sumOf { it.tx.amountMinor }
+            list.filter { abs(it.spendMinor) < oneOffThresholdMinor }.sumOf { it.spendMinor }
 
         val inCycle = txs.filter { current.contains(it.tx.tsEpochMillis.toUaeDate()) }
-        val spent = inCycle.sumOf { it.tx.spendMinor }
-        val oneOffs = inCycle.filter { it.tx.amountMinor >= oneOffThresholdMinor }
+        val spent = inCycle.sumOf { it.spendMinor }
+        // Signed, so refunding a big purchase cancels it out.
+        val oneOffs = inCycle.filter { abs(it.spendMinor) >= oneOffThresholdMinor }
         val elapsed = (current.dayIndex(minOf(today, current.lastDay)) + 1).coerceAtLeast(1)
         val daysLeft = (current.lengthDays - elapsed).coerceAtLeast(0)
         val currentRate = regular(inCycle).toDouble() / elapsed
@@ -176,23 +176,23 @@ object Projections {
         // Big purchases happen too, just not daily: expect the typical amount for the rest of the
         // cycle, minus what has already been spent on big purchases this cycle.
         val typicalOneOffs = if (pastLists.isEmpty()) 0.0 else pastLists.map { (_, list) ->
-            list.filter { it.tx.amountMinor >= oneOffThresholdMinor }.sumOf { it.tx.amountMinor }
+            list.filter { abs(it.spendMinor) >= oneOffThresholdMinor }.sumOf { it.spendMinor }
         }.average()
-        val oneOffsSoFar = oneOffs.sumOf { it.tx.amountMinor }
+        val oneOffsSoFar = oneOffs.sumOf { it.spendMinor }
         val expectedMoreOneOffs = minOf(
             typicalOneOffs * daysLeft / current.lengthDays,
             (typicalOneOffs - oneOffsSoFar).coerceAtLeast(0.0),
         ).toLong()
 
-        val rate = if (pastRates.isEmpty()) currentRate else {
+        val rate = (if (pastRates.isEmpty()) currentRate else {
             val w = elapsed.toDouble() / current.lengthDays
             w * currentRate + (1 - w) * pastRates.average()
-        }
+        }).coerceAtLeast(0.0)
         return Projection(
             totalMinor = spent + (rate * daysLeft).toLong() + expectedMoreOneOffs,
             spentSoFarMinor = spent,
             oneOffsMinor = oneOffsSoFar,
-            oneOffCount = oneOffs.size,
+            oneOffCount = oneOffs.count { !it.isRefund },
             usualDailyMinor = rate.toLong(),
             daysLeft = daysLeft,
             oneOffThresholdMinor = oneOffThresholdMinor,

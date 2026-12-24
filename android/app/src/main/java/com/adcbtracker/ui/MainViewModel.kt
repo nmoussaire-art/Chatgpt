@@ -10,6 +10,7 @@ import com.adcbtracker.data.Cycle
 import com.adcbtracker.data.CycleStats
 import com.adcbtracker.data.Cycles
 import com.adcbtracker.data.DaySummary
+import com.adcbtracker.data.HOME_CURRENCY
 import com.adcbtracker.data.MerchantWithCategory
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.Projection
@@ -18,9 +19,9 @@ import com.adcbtracker.data.Stats
 import com.adcbtracker.data.TransactionRepository
 import com.adcbtracker.data.TransactionWithCategory
 import com.adcbtracker.data.UAE_ZONE
-import com.adcbtracker.data.spendMinor
 import com.adcbtracker.data.startMillis
 import com.adcbtracker.data.toUaeDate
+import com.adcbtracker.service.SpendWidget
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -76,6 +77,8 @@ data class InsightsState(
     val projection: Projection?,
     val budgetMinor: Long,
 )
+
+private val COMMON_CURRENCIES = listOf("USD", "CAD", "EUR", "GBP")
 
 private data class HomeKey(val today: LocalDate, val startDay: Int, val threshold: Long, val budget: Long)
 private data class InsightsKey(val today: LocalDate, val startDay: Int, val ago: Int, val threshold: Long, val budget: Long)
@@ -142,7 +145,7 @@ class MainViewModel(private val app: App) : ViewModel() {
                     todayCount = byDay[t]?.count ?: 0,
                     yesterdayTotal = byDay[t.minusDays(1)]?.totalMinor ?: 0,
                     yesterdayCount = byDay[t.minusDays(1)]?.count ?: 0,
-                    weekTotal = week.sumOf { it.tx.spendMinor },
+                    weekTotal = week.sumOf { it.spendMinor },
                     weekCount = week.size,
                     cycle = cur,
                     previousCycleSameDay = Stats.spentThrough(prev, current.dayIndex(t)),
@@ -169,7 +172,7 @@ class MainViewModel(private val app: App) : ViewModel() {
                 val previous = Cycles.cycleAgo(t, startDay, ago + 1)
                 val history = (11 downTo 0).map { i ->
                     val c = Cycles.cycleAgo(t, startDay, i)
-                    c to txs.filter { c.contains(it.tx.tsEpochMillis.toUaeDate()) }.sumOf { it.tx.spendMinor }
+                    c to txs.filter { c.contains(it.tx.tsEpochMillis.toUaeDate()) }.sumOf { it.spendMinor }
                 }
                 InsightsState(
                     today = t,
@@ -200,7 +203,7 @@ class MainViewModel(private val app: App) : ViewModel() {
         .flatMapLatest { day ->
             if (day == null) flowOf(null)
             else repo.inRange(day.startMillis(), day.plusDays(1).startMillis()).map { txs ->
-                DaySummary(day, txs.sumOf { it.tx.spendMinor }, txs.size, txs)
+                DaySummary(day, txs.sumOf { it.spendMinor }, txs.size, txs)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -244,6 +247,19 @@ class MainViewModel(private val app: App) : ViewModel() {
     fun setLargeThreshold(minor: Long) {
         Prefs.setLargeExpenseThresholdMinor(app, minor)
         _largeThreshold.value = minor
+    }
+
+    /** AED per unit for the currencies worth showing: common ones plus any the user has paid in. */
+    val shownRates: StateFlow<Map<String, Double?>> = combine(repo.all(), repo.rates) { txs, rates ->
+        val used = txs.map { it.tx.currency }.filter { it != HOME_CURRENCY }.distinct()
+        (used + COMMON_CURRENCIES).distinct().associateWith { rates[it] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Null values restore the built-in rate. */
+    fun setRates(rates: Map<String, Double?>) {
+        rates.forEach { (currency, rate) -> Prefs.setCustomRate(app, currency, rate) }
+        repo.setCustomRates(Prefs.getCustomRates(app))
+        viewModelScope.launch { SpendWidget.refresh(app) }
     }
 
     fun deleteTransaction(id: Long) = viewModelScope.launch { repo.deleteTransaction(id) }

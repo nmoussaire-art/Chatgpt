@@ -25,7 +25,7 @@ private suspend fun store(context: Context, source: String, parsed: ParsedTransa
         val isNew = app.repo.ingestParsed(source, parsed)
         Prefs.setLastCapturedTx(app, System.currentTimeMillis())
         if (isNew) {
-            LargeExpenseNotifier.maybeNotify(app, parsed)
+            LargeExpenseNotifier.maybeNotify(app, parsed, app.repo.rates.value)
             SpendWidget.refresh(app)
         }
         Log.i(tag, "Transaction stored: ${parsed.amountMinor / 100.0} ${parsed.currency} at ${parsed.merchant}")

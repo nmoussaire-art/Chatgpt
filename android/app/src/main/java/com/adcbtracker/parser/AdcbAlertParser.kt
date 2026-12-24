@@ -30,12 +30,15 @@ object AdcbAlertParser {
         .map { DateTimeFormatter.ofPattern(it, Locale.US) }
 
     private const val CURRENCIES = "AED|CAD|USD|EUR|GBP|SAR"
-    private const val MONEY = "([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)"
+    private const val MONEY = "([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,3})?)"
 
     private val CARD_CR = Regex("(?i)\\bCr\\.?\\s*Card\\s+([A-Z]{0,3}\\d{4,})\\b")
     private val CARD_CREDIT = Regex("(?i)\\bCredit\\s+Card\\s+([A-Z]{0,3}\\d{4,})\\b")
     private val CARD_ACC = Regex("(?i)\\bacc\\.?\\s*(?:no\\.?)?\\s*([A-Z]{0,3}\\d{4,})\\b")
     private val CARD_ACCOUNT = Regex("(?i)\\baccount\\s+([A-Z]{0,3}\\d{4,})\\b")
+
+    // Any ISO currency right after "used for"/"of" is the transaction amount.
+    private val TXN_AMOUNT_RE = Regex("(?i)\\b(?:used\\s+for|of)\\s+([A-Z]{3})\\s*$MONEY\\b")
     private val AMOUNT_RE = Regex("(?i)\\b($CURRENCIES)\\s*$MONEY\\b")
     private val TS_SLASH_RE = Regex("\\b(\\d{2}/\\d{2}/\\d{4}\\s+\\d{2}:\\d{2}:\\d{2})\\b")
     private val TS_DASH_RE = Regex("\\b(\\d{2}-\\d{2}-\\d{4}\\s+\\d{2}:\\d{2}:\\d{2})\\b")
@@ -49,6 +52,17 @@ object AdcbAlertParser {
     // on the wording that follows it and can itself contain dots (e.g. AMAZON.AE).
     private val MERCHANT_AT_RE = Regex("(?i)\\bat\\s+(.+?)\\.(?:\\s|$)")
     private val MERCHANT_BY_RE = Regex("(?i)\\bby\\s+(.+?)\\.(?:\\s|$)")
+
+    // "was used for AED29.00", "used for AED2355.00 (+2.99% foreign txn fee)"
+    private val IS_PURCHASE = Regex("(?i)\\bused\\s+for\\s+[A-Z]{3}\\s*\\d")
+    private val IS_DECLINED = Regex("(?i)\\b(declined|unsuccessful|not (?:been )?(?:processed|approved))\\b")
+    // "(+2.99% foreign txn fee)", "2.99% fee", "foreign fee of 2.99%"
+    private val FOREIGN_FEE_RE = Regex("(?i)(\\d+(?:\\.\\d+)?)\\s*%[^.%\\d]{0,30}?\\bfees?\\b|\\bfees?\\b[^.%\\d]{0,15}(\\d+(?:\\.\\d+)?)\\s*%")
+
+    // Booking/order references change every time ("AIRBNB * HMSQQYT8MB") and would make each one a new merchant.
+    private val AIRBNB_REF = Regex("(?i)^(AIRBNB)\\s*\\*.*$")
+    private val ORDER_REF = Regex("\\s*\\*\\s*(?=[A-Z]*\\d)(?=\\d*[A-Z])[A-Z0-9]{8,}$")
+    private val PHONE_BEFORE_COUNTRY = Regex("^[\\d\\-+ ]+-(?=[A-Z]{2}$)")
 
     private val IS_REVERSAL = Regex("(?i)\\bhas been reversed\\b")
     private val IS_TRANSFER = Regex("(?i)\\btransferred via\\b")
@@ -65,7 +79,8 @@ object AdcbAlertParser {
         IS_REVERSAL.containsMatchIn(raw) -> TransactionType.REVERSAL
         IS_TRANSFER.containsMatchIn(raw) -> TransactionType.TRANSFER
         IS_PAYMENT_RECEIVED.containsMatchIn(raw) -> TransactionType.PAYMENT_RECEIVED
-        raw.contains("was used for", ignoreCase = true) -> TransactionType.PURCHASE
+        IS_DECLINED.containsMatchIn(raw) -> TransactionType.UNKNOWN
+        IS_PURCHASE.containsMatchIn(raw) -> TransactionType.PURCHASE
         else -> TransactionType.UNKNOWN
     }
 
@@ -76,7 +91,7 @@ object AdcbAlertParser {
         val type = detectType(raw)
         if (type != TransactionType.PURCHASE && type != TransactionType.REVERSAL) return null
         val timestamp = parseTimestamp(raw) ?: return null
-        val amountMatch = AMOUNT_RE.find(raw) ?: return null
+        val amountMatch = findAmount(raw) ?: return null
         val currency = amountMatch.groupValues[1].uppercase(Locale.ROOT)
         val amountMinor = moneyToMinor(amountMatch.groupValues[2]) ?: return null
         if (amountMinor <= 0) return null
@@ -91,6 +106,13 @@ object AdcbAlertParser {
             avlCreditLimitMinor = extractAvailableLimit(raw),
             raw = raw,
         )
+    }
+
+    /** The transaction amount; never the available limit, which is always in AED. */
+    private fun findAmount(raw: String): MatchResult? {
+        TXN_AMOUNT_RE.find(raw)?.let { return it }
+        val limit = (AVL_CR_LIMIT_RE.find(raw) ?: AVL_BAL_RE.find(raw))?.range
+        return AMOUNT_RE.findAll(raw).firstOrNull { limit == null || it.range.first !in limit }
     }
 
     private fun parseTimestamp(raw: String): LocalDateTime? {
@@ -110,6 +132,27 @@ object AdcbAlertParser {
         return null
     }
 
+    /** The foreign transaction fee announced in the alert, in percent; ADCB adds it on top of the amount. */
+    fun foreignFeePercent(raw: String): Double =
+        if ('%' !in raw) 0.0 else FOREIGN_FEE_RE.find(raw)?.groupValues?.drop(1)?.firstNotNullOfOrNull { it.toDoubleOrNull() } ?: 0.0
+
+    /**
+     * True for messages that read like card spending but couldn't be parsed, i.e. ADCB changed its
+     * wording again. Shown after an import so they don't go missing silently.
+     */
+    fun isUnrecognizedSpending(body: String): Boolean {
+        val raw = normalize(body)
+        return parse(raw) == null && detectType(raw) in setOf(TransactionType.UNKNOWN, TransactionType.PURCHASE) &&
+            !IS_DECLINED.containsMatchIn(raw) && AMOUNT_RE.containsMatchIn(raw) && extractCardId(raw) != null &&
+            SPENDING_WORD.containsMatchIn(raw) && !NOT_SPENDING.containsMatchIn(raw)
+    }
+
+    private val SPENDING_WORD = Regex("(?i)\\b(used|spent|purchase|charged|debited|withdrawn)\\b")
+    private val NOT_SPENDING = Regex("(?i)\\b(OTP|passcode|to complete your|to authori[sz]e|statement|minimum|due|offer|cashback)\\b")
+
+    private fun cleanMerchant(s: String): String =
+        s.trim().replace(AIRBNB_REF, "$1").replace(ORDER_REF, "").trim()
+
     private fun extractCardId(raw: String): String? =
         listOf(CARD_CR, CARD_CREDIT, CARD_ACC, CARD_ACCOUNT).firstNotNullOfOrNull { it.find(raw)?.groupValues?.getOrNull(1) }
 
@@ -119,11 +162,11 @@ object AdcbAlertParser {
         if (text != null) {
             val comma = text.lastIndexOf(',')
             if (comma > 0) {
-                val merchant = text.substring(0, comma).trim().ifBlank { null }
-                val location = text.substring(comma + 1).trim().ifBlank { null }
+                val merchant = cleanMerchant(text.substring(0, comma)).ifBlank { null }
+                val location = text.substring(comma + 1).trim().replace(PHONE_BEFORE_COUNTRY, "").ifBlank { null }
                 return merchant to location
             }
-            return text.trim().ifBlank { null } to null
+            return cleanMerchant(text).ifBlank { null } to null
         }
         return when (type) {
             TransactionType.TRANSFER -> "ADCB Transfer" to null
@@ -157,7 +200,7 @@ object AdcbAlertParser {
         if ("confirmation recd. from wio" in b) return false
         val hasAdcbMarker = "adcb" in t || "adcb" in b || "cr.card" in b || "cr card" in b || "credit card" in b
         val hasCurrency = listOf("aed", "cad", "usd", "eur", "gbp").any { it in b }
-        val hasTxnWord = listOf("was used for", "has been reversed", "transferred via", "received towards",
+        val hasTxnWord = listOf("used for", "has been reversed", "transferred via", "received towards",
             "spent", "purchase", "payment", "debited").any { it in b }
         val hasLimitHint = listOf("avl.", "avl ", "limit", "bal.").any { it in b }
         return hasAdcbMarker || (hasCurrency && hasTxnWord) || (hasCurrency && hasLimitHint)
