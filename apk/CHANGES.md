@@ -3,7 +3,7 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
-## v2.6.0 (source only until signed)
+## v2.6.0 (2026-12-24)
 - Foreign purchases are converted to AED in every total. The charge is read from the drop in the
   available limit when plausible, otherwise estimated with editable rates (Settings › Exchange rates).
 - The parser accepts any ISO currency; unlisted ones used to store the available limit as the amount.
