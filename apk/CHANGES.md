@@ -3,8 +3,8 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
-## v2.7.0 (not released yet)
-- Optional "Connect to Muse": a small API (see `server/`) that Meta's Muse agent can read and make safe
+## v2.7.0 (2026-12-28)
+- Optional "Connect to Muse": a small API (see `server/`, live at adcb-tracker-muse.vercel.app) that Meta's Muse agent can read and make safe
   changes through. Off by default. SMS texts, card numbers and the credit limit are never uploaded.
 
 ## v2.6.0 (2026-12-24)
