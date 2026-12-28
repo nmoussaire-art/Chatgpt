@@ -36,6 +36,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.adcbtracker.data.UAE_ZONE
+import com.adcbtracker.sync.MuseSync
 import com.adcbtracker.ui.CategoriesScreen
 import com.adcbtracker.ui.HomeScreen
 import com.adcbtracker.ui.InsightsScreen
@@ -63,6 +64,12 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels { MainViewModel.Factory(application as App) }
 
     private val smsPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+
+    /** Brings in changes made from the dashboard or by Muse soon after the app is opened. */
+    override fun onResume() {
+        super.onResume()
+        MuseSync.requestSoon(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

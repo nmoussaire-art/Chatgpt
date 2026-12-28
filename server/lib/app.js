@@ -94,11 +94,25 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
     state.audit = [{ at: isoUae(now()), key: who, action, ...(detail ? { detail } : {}) }, ...(state.audit ?? [])].slice(0, AUDIT_ENTRIES)
   }
 
+  /** Change history shown on the dashboard. Unlike the audit log it is dropped when another phone pairs. */
+  const record = (state, id, by, summary) => {
+    state.history = [{ id, at: isoUae(now()), by, summary, status: 'waiting for phone' }, ...(state.history ?? [])].slice(0, 300)
+  }
+  /** Cancels Dot's changes that haven't reached the phone, when the phone withdraws its permission. */
+  const cancelDot = (state) => {
+    const cancelled = new Set((state.pending ?? []).filter((c) => c.by === 'dot').map((c) => c.id))
+    return {
+      pending: (state.pending ?? []).filter((c) => !cancelled.has(c.id)),
+      history: (state.history ?? []).map((h) => (cancelled.has(h.id) ? { ...h, status: 'cancelled' } : h)),
+    }
+  }
+
   // ---- What Muse sees: the phone's snapshot with not-yet-applied changes on top.
   function view(state) {
     const s = state.snapshot ?? { transactions: [], categories: [], settings: {} }
     const txs = new Map(s.transactions.map((t) => [t.id, { ...t, pending: false }]))
     let budget = s.settings.budget_minor ?? 0
+    const categories = new Map(s.categories.map((c) => [c.id, c]))
     for (const c of state.pending ?? []) {
       if (c.type === 'add_transaction') {
         if (!txs.has(c.tx.id)) txs.set(c.tx.id, { ...c.tx, pending: true })
@@ -109,9 +123,15 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
         for (const t of c.apply_to_merchant && merchant ? txs.values() : [target]) {
           if (t === target || t.merchant?.trim().toLowerCase() === merchant) Object.assign(t, { category_id: c.category_id, pending: true })
         }
+      } else if (c.type === 'set_categories') {
+        for (const { tx_id: id } of c.items) {
+          if (txs.has(id)) Object.assign(txs.get(id), { category_id: c.category_id, pending: true })
+        }
+      } else if (c.type === 'create_category') categories.set(c.category.id, c.category)
+      else if (c.type === 'rename_category') {
+        if (categories.has(c.category_id)) categories.set(c.category_id, { ...categories.get(c.category_id), name: c.name })
       } else if (c.type === 'set_budget') budget = c.budget_minor
     }
-    const categories = new Map(s.categories.map((c) => [c.id, c]))
     return {
       txs: [...txs.values()].sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : -1)),
       categories, budget, cycleDay: s.settings.cycle_start_day ?? 1, rates: s.settings.rates ?? {},
@@ -291,7 +311,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
   }
 
   const dashboard = createDashboard({
-    store, now, limit, audit, view, cycle, budgetView, newKey, wellFormed, sha256, sameText, isoUae, uaeDate, ApiError,
+    store, secret, now, limit, audit, record, view, cycle, budgetView, newKey, wellFormed, sha256, sameText, isoUae, uaeDate, ApiError,
   })
 
   async function muse(req, url) {
@@ -326,6 +346,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
         s.pending = [...(s.pending ?? []), { id: changeId, ...change }]
         s.recent = [{ id: changeId, fingerprint }, ...(s.recent ?? [])].slice(0, 200)
         audit(s, 'muse', `${method} ${url.pathname}`, change)
+        record(s, changeId, 'muse', `${method} ${url.pathname.replace(/tx_\w+/, '{id}')}`)
         result = show(view(s))
         return s
       })
@@ -375,6 +396,8 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
     dot: {
       sessions: (s.dot?.sessions ?? []).filter((x) => x.expires > now()).length,
       signed_in_at: s.dot?.sessions?.at(-1)?.created_at ?? null,
+      write: s.dot?.write === true,
+      changes: (s.history ?? []).filter((h) => h.by === 'dot').slice(0, 5).map(({ at, summary, status }) => ({ at, summary, status })),
     },
     activity: (s.audit ?? []).filter((a) => a.key === 'muse').slice(0, 10).map(({ at, action }) => ({ at, action })),
   })
@@ -418,7 +441,15 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
           const pending = (s.pending ?? []).filter((c) => !applied.has(c.id))
           const unchanged = pending.length === (s.pending ?? []).length && JSON.stringify(s.snapshot) === JSON.stringify(snapshot)
           if (unchanged && now() - Date.parse(s.synced_at) < SYNC_TIME_STEP_MS) return {}
-          return { state: { ...s, snapshot, pending, synced_at: isoUae(now()) } }
+          // The phone reports how many items of a change it left alone because they were edited there meanwhile.
+          const skipped = new Map((Array.isArray(input.conflicts) ? input.conflicts : []).map((c) => [c.id, c]))
+          const history = (s.history ?? []).map((h) => {
+            if (!applied.has(h.id)) return h
+            const c = skipped.get(h.id)
+            const status = !c ? 'applied' : c.skipped >= c.total ? 'skipped: changed on the phone' : `applied, ${Number(c.skipped)} skipped: changed on the phone`
+            return { ...h, status }
+          })
+          return { state: { ...s, snapshot, pending, history, synced_at: isoUae(now()) } }
         }))
       }
       case 'POST /device/muse-key': {
@@ -439,14 +470,24 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
         const expires = now() + CODE_LIFETIME_MS
         await change((s) => {
           audit(s, 'phone', 'created Dot code')
-          return { state: { ...s, dot: { sessions: s.dot?.sessions ?? [], code: { hash: sha256(code.replaceAll('-', '')), expires } } } }
+          return { state: { ...s, dot: { ...s.dot, sessions: s.dot?.sessions ?? [], code: { hash: sha256(code.replaceAll('-', '')), expires } } } }
         })
         return reply(201, { code, expires_at: isoUae(expires), url: `${url.origin}/dashboard` })
       }
+      case 'POST /device/dot-write':
+        return reply(200, await change((s) => {
+          audit(s, 'phone', 'allowed Dot to make changes')
+          return { state: { ...s, dot: { sessions: [], ...s.dot, write: true } } }
+        }))
+      case 'DELETE /device/dot-write':
+        return reply(200, await change((s) => {
+          audit(s, 'phone', 'stopped Dot making changes')
+          return { state: { ...s, ...cancelDot(s), dot: { sessions: [], ...s.dot, write: false } } }
+        }))
       case 'DELETE /device/dot':
         return reply(200, await change((s) => {
           audit(s, 'phone', 'revoked Dot')
-          return { state: { ...s, dot: null } }
+          return { state: { ...s, ...cancelDot(s), dot: null } }
         }))
       case 'DELETE /device':
         await store.clear()

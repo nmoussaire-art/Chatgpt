@@ -163,6 +163,18 @@ class TransactionRepository(db: AppDb, customRates: Map<String, Double> = emptyM
 
     suspend fun updateCategory(category: Category) = categoryDao.update(category)
 
+    /** Adds a category with the id chosen elsewhere (the dashboard), ignoring it if already there. */
+    suspend fun insertCategory(category: Category) {
+        categoryDao.insert(category)
+    }
+
+    /** Sets the category future purchases of this merchant get, without touching existing ones. */
+    suspend fun rememberMerchantCategory(merchant: String, categoryId: Long?) {
+        val norm = normalizeMerchant(merchant)
+        if (categoryId == null) mappingDao.deleteByMerchant(norm)
+        else mappingDao.upsert(MerchantCategoryMapping(merchantOriginal = merchant, merchantNormalized = norm, categoryId = categoryId))
+    }
+
     suspend fun deleteCategory(id: Long) = categoryDao.delete(id)
 
     suspend fun populateDefaultCategoriesIfNeeded() {

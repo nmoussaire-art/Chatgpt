@@ -66,7 +66,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-const val APP_VERSION = "2.8.0"
+const val APP_VERSION = "2.9.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -343,7 +343,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Text("New in v$APP_VERSION:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "• Optional view-only web dashboard for Dot in ChatGPT, with a one-time sign-in code.",
+                    "• The Dot dashboard can make changes if you allow it: categories, expenses and budget, each with a preview.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
                 )

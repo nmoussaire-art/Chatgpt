@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,7 @@ fun DotCard() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf<String?>(null) }
+    var confirmWrite by remember { mutableStateOf(false) }
 
     fun run(action: suspend () -> Unit) {
         busy = true
@@ -63,7 +66,7 @@ fun DotCard() {
     }
 
     AppCard {
-        SectionTitle("Dot dashboard", "A view-only web page of your spending for Dot in ChatGPT. It can't change anything.")
+        SectionTitle("Dot dashboard", "A web page of your spending for Dot in ChatGPT. View-only unless you allow changes.")
         Spacer(Modifier.height(8.dp))
         if (!status.connected) {
             Text("Turn on Online copy above first.", style = MaterialTheme.typography.bodySmall, color = TextMid)
@@ -75,6 +78,29 @@ fun DotCard() {
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMid,
             )
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Allow Dot to make changes", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (status.dotCanWrite) "On: categories, expenses and budget. No deleting." else "Off: view only.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (status.dotCanWrite) Amber else TextMid,
+                    )
+                }
+                Switch(
+                    checked = status.dotCanWrite,
+                    enabled = !busy,
+                    onCheckedChange = { on -> if (on) confirmWrite = true else run { muse.setDotWrite(false) } },
+                )
+            }
+            if (status.dotChanges.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Changes from the dashboard", style = MaterialTheme.typography.labelLarge)
+                status.dotChanges.forEach { (summary, state) ->
+                    Text("$summary · $state", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                }
+            }
             Spacer(Modifier.height(10.dp))
             Button(enabled = !busy, onClick = { run { code = muse.createDotCode() } }, modifier = Modifier.fillMaxWidth()) {
                 Text("Create sign-in code")
@@ -88,6 +114,21 @@ fun DotCard() {
             Spacer(Modifier.height(8.dp))
             Text("⚠ $it", style = MaterialTheme.typography.bodyMedium, color = Amber)
         }
+    }
+
+    if (confirmWrite) {
+        AlertDialog(
+            onDismissRequest = { confirmWrite = false },
+            title = { Text("Allow changes?") },
+            text = {
+                Text(
+                    "Any browser signed in to the dashboard will be able to create and rename categories, move transactions, add expenses " +
+                        "and set your budget. Each change shows a preview first. Nothing can be deleted. You can turn this off at any time."
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmWrite = false; run { muse.setDotWrite(true) } }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { confirmWrite = false }) { Text("Cancel") } },
+        )
     }
 
     code?.let { value ->

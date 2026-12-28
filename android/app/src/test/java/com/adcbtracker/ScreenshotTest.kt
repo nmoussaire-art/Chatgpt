@@ -164,6 +164,9 @@ class ScreenshotTest {
             shot("9b_muse_key")
             compose.onNodeWithText("Done").performClick()
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Dot dashboard"))
+            runBlocking { app.muse.setDotWrite(true) }
+            compose.waitForIdle()
+            shot("9d_dot_write")
             compose.onNodeWithText("Create sign-in code").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Sign-in code").fetchSemanticsNodes().isNotEmpty() }
             shot("9c_dot_code")

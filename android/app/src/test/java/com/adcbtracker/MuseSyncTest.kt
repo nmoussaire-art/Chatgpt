@@ -5,6 +5,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.parser.AdcbAlertParser
 import com.adcbtracker.sync.MuseSync
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -28,6 +29,8 @@ class MuseSyncTest {
     fun serverRunning() {
         assumeTrue(runCatching { URL("$base/").openStream().close() }.isSuccess)
         WorkManagerTestInitHelper.initializeTestWorkManager(ApplicationProvider.getApplicationContext())
+        // The database outlives a single test.
+        runBlocking(Dispatchers.IO) { ApplicationProvider.getApplicationContext<App>().db.clearAllTables() }
     }
 
     private fun muse(method: String, path: String, key: String, body: String? = null): Pair<Int, JSONObject> {
@@ -116,5 +119,76 @@ class MuseSyncTest {
         assertEquals(401, muse("GET", "/v1/me", key).first)
         app.muse.disconnect()
         assertFalse(app.muse.isConnected)
+    }
+
+    /** Real dashboard forms to real phone database: every kind of change, plus one the phone must refuse. */
+    @Test
+    fun dashboardChangesReachThePhoneWithoutOverwritingPhoneEdits() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<App>()
+        app.repo.populateDefaultCategoriesIfNeeded()
+        fun sms(amount: String, time: String, merchant: String) =
+            AdcbAlertParser.parse("Credit Card XX1332 was used for AED$amount on 01/10/2026 $time at $merchant, DUBAI-AE. Available limit AED1000.00")!!
+        app.repo.ingestParsed("sms", sms("10.00", "10:00:00", "MAX"))
+        app.repo.ingestParsed("sms", sms("20.00", "11:00:00", "MAX"))
+        app.repo.ingestParsed("sms", sms("30.00", "12:00:00", "NOON"))
+        app.muse.baseUrl = base
+        app.muse.pair("test-code")
+
+        fun post(path: String, form: Map<String, String>, cookie: String?): Triple<Int, String, String?> {
+            val c = URL(base + path).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.doOutput = true
+            cookie?.let { c.setRequestProperty("Cookie", it) }
+            c.outputStream.use { out ->
+                out.write(form.entries.joinToString("&") { "${it.key}=${java.net.URLEncoder.encode(it.value, "UTF-8")}" }.toByteArray())
+            }
+            val status = c.responseCode
+            val text = (if (status < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+            return Triple(status, text, c.getHeaderField("set-cookie")?.substringBefore(';'))
+        }
+        val cookie = post("/dashboard/login", mapOf("code" to app.muse.createDotCode()), null).third!!
+        fun change(form: Map<String, String>) {
+            val preview = post("/dashboard/preview", form, cookie)
+            assertEquals(preview.second, 200, preview.first)
+            val token = Regex("name=\"token\" value=\"([^\"]+)\"").find(preview.second)!!.groupValues[1]
+            assertEquals(200, post("/dashboard/confirm", mapOf("token" to token), cookie).first)
+        }
+        fun idOf(merchant: String) = runBlocking {
+            MuseSync.museId(app.repo.all().first().first { it.tx.merchant == merchant }.tx.dedupeKey)
+        }
+
+        assertEquals(403, post("/dashboard/preview", mapOf("op" to "budget", "amount" to "5"), cookie).first)
+        app.muse.setDotWrite(true)
+        assertTrue(app.muse.status.value.dotCanWrite)
+
+        change(mapOf("op" to "new_category", "name" to "Kids", "icon" to "K"))
+        app.muse.sync()
+        val kids = app.repo.categories.first().first { it.name == "Kids" }
+        change(mapOf("op" to "rename", "category" to "${kids.id}", "name" to "Children"))
+        change(mapOf("op" to "category", "tx" to idOf("MAX"), "category" to "${kids.id}", "scope" to "merchant", "future" to "1"))
+        change(mapOf("op" to "expense", "merchant" to "Cash taxi", "amount" to "25.50", "category" to "2"))
+        change(mapOf("op" to "budget", "amount" to "12000"))
+        // The user edits NOON on the phone after Dot's change was confirmed: the phone's edit must win.
+        change(mapOf("op" to "category", "tx" to idOf("NOON"), "category" to "${kids.id}", "scope" to "one"))
+        val noon = app.repo.all().first().first { it.tx.merchant == "NOON" }
+        app.repo.updateTransactionCategory(noon.tx.id, 5)
+        app.muse.sync()
+
+        val rows = app.repo.all().first()
+        assertEquals(listOf("Children", "Children"), rows.filter { it.tx.merchant == "MAX" }.map { it.category?.name })
+        assertEquals(5L, rows.first { it.tx.merchant == "NOON" }.category?.id)
+        assertEquals(2550L, rows.first { it.tx.merchant == "Cash taxi" }.spendMinor)
+        assertEquals(1_200_000L, Prefs.getCycleBudgetMinor(app))
+        app.repo.ingestParsed("sms", sms("40.00", "13:00:00", "MAX"))
+        assertEquals("Children", app.repo.all().first().first { it.tx.amountMinor == 4000L }.category?.name)
+        assertTrue(app.muse.status.value.dotChanges.any { it.second.startsWith("skipped") })
+        assertEquals(4, app.muse.status.value.dotChanges.count { it.second == "applied" })
+
+        app.muse.sync()
+        assertEquals(5, app.repo.all().first().size)
+        app.muse.setDotWrite(false)
+        assertFalse(app.muse.status.value.dotCanWrite)
+        assertEquals(403, post("/dashboard/preview", mapOf("op" to "budget", "amount" to "5"), cookie).first)
+        app.muse.disconnect()
     }
 }

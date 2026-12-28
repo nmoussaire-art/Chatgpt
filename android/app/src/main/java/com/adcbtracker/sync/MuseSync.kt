@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.adcbtracker.App
+import com.adcbtracker.data.Category
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.TransactionRepository
 import com.adcbtracker.data.TransactionWithCategory
@@ -39,6 +40,10 @@ data class MuseStatus(
     val keyCreatedAt: String? = null,
     /** Browsers currently signed in to the Dot dashboard. */
     val dotSessions: Int = 0,
+    /** Whether the dashboard may make changes. Off unless the user turns it on. */
+    val dotCanWrite: Boolean = false,
+    /** Latest changes made from the dashboard, newest first: what and its status. */
+    val dotChanges: List<Pair<String, String>> = emptyList(),
     /** Latest things Muse did, newest first: time to request. */
     val activity: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
@@ -78,12 +83,19 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
             val pending = state.getJSONArray("pending")
             if (pending.length() > 0) {
                 val changes = (0 until pending.length()).map { pending.getJSONObject(it) }
-                // Remembered so that a change isn't applied again if the confirmation below is lost.
-                val done = prefs.getStringSet(KEY_APPLIED, emptySet()).orEmpty()
-                changes.filter { it.getString("id") !in done }.forEach { apply(it) }
-                val ids = changes.map { it.getString("id") }
-                prefs.edit().putStringSet(KEY_APPLIED, ids.toSet()).apply()
-                state = upload(ids)
+                // Saved after every change, so none is applied twice if the app stops or the confirmation below is lost.
+                val done = prefs.getStringSet(KEY_APPLIED, emptySet()).orEmpty().toMutableSet()
+                val conflicts = JSONArray(prefs.getString(KEY_CONFLICTS, "[]"))
+                changes.filter { it.getString("id") !in done }.forEach { change ->
+                    val outcome = apply(change)
+                    done += change.getString("id")
+                    if (outcome.skipped > 0) {
+                        conflicts.put(JSONObject().put("id", change.getString("id")).put("skipped", outcome.skipped).put("total", outcome.total))
+                    }
+                    prefs.edit().putStringSet(KEY_APPLIED, done.toSet()).putString(KEY_CONFLICTS, conflicts.toString()).commit()
+                }
+                state = upload(changes.map { it.getString("id") }, conflicts)
+                prefs.edit().remove(KEY_APPLIED).remove(KEY_CONFLICTS).apply()
             }
             show(state)
         } catch (e: Exception) {
@@ -110,6 +122,9 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
     /** Signs every browser out of the dashboard and cancels any unused code. */
     suspend fun revokeDot() = show(request("DELETE", "/device/dot"))
 
+    /** Allows or stops changes from the dashboard. Stopping also cancels changes not yet on the phone. */
+    suspend fun setDotWrite(allow: Boolean) = show(request(if (allow) "POST" else "DELETE", "/device/dot-write", JSONObject().takeIf { allow }))
+
     /** Deletes the online copy and stops syncing. */
     suspend fun disconnect() = mutex.withLock {
         request("DELETE", "/device")
@@ -123,8 +138,10 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
         _status.value = MuseStatus(connected = false)
     }
 
-    private suspend fun upload(applied: List<String>): JSONObject =
-        request("POST", "/device/sync", JSONObject().put("snapshot", snapshot()).put("applied", JSONArray(applied)))
+    private suspend fun upload(applied: List<String>, conflicts: JSONArray = JSONArray()): JSONObject = request(
+        "POST", "/device/sync",
+        JSONObject().put("snapshot", snapshot()).put("applied", JSONArray(applied)).put("conflicts", conflicts),
+    )
 
     private suspend fun snapshot(): JSONObject {
         val transactions = JSONArray()
@@ -149,11 +166,21 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
         .put("category_id", item.category?.id ?: JSONObject.NULL)
         .put("source", if (item.tx.source == "manual") "manual" else "card")
 
-    private suspend fun apply(change: JSONObject) {
-        val categoryIds = repo.categories.first().map { it.id }.toSet()
+    /** How many parts of a change were left alone because the phone's data had been edited in the meantime. */
+    private class Outcome(val skipped: Int = 0, val total: Int = 1)
+
+    private val applied = Outcome()
+    private val skipped = Outcome(skipped = 1)
+
+    private suspend fun apply(change: JSONObject): Outcome {
+        val categories = repo.categories.first()
+        val categoryIds = categories.map { it.id }.toSet()
+        fun idOf(json: JSONObject, key: String = "category_id"): Long? = if (json.isNull(key)) null else json.getLong(key)
         // A category deleted on the phone in the meantime counts as none.
-        fun categoryOf(json: JSONObject): Long? = if (json.isNull("category_id")) null else json.getLong("category_id").takeIf { it in categoryIds }
-        when (change.getString("type")) {
+        fun categoryOf(json: JSONObject): Long? = idOf(json)?.takeIf { it in categoryIds }
+        fun nameTaken(name: String, except: Long) = categories.any { it.id != except && it.name.equals(name, ignoreCase = true) }
+
+        return when (change.getString("type")) {
             "add_transaction" -> {
                 val tx = change.getJSONObject("tx")
                 repo.addManualTransaction(
@@ -164,15 +191,87 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
                     epochMillis = tx.getLong("ts"),
                     dedupeKey = "muse_${change.getString("id")}",
                 )
+                applied
             }
             "set_category" -> {
-                val target = repo.all().first().firstOrNull { museId(it.tx.dedupeKey) == change.getString("tx_id") } ?: return
+                val target = repo.all().first().firstOrNull { museId(it.tx.dedupeKey) == change.getString("tx_id") } ?: return skipped
                 val merchant = target.tx.merchant
                 if (change.optBoolean("apply_to_merchant") && merchant != null) repo.mapMerchantToCategory(merchant, categoryOf(change))
                 else repo.updateTransactionCategory(target.tx.id, categoryOf(change))
+                applied
             }
-            "set_budget" -> Prefs.setCycleBudgetMinor(context, change.getLong("budget_minor"))
+            "set_categories" -> setCategories(change, categoryIds)
+            "create_category" -> {
+                val json = change.getJSONObject("category")
+                val id = json.getLong("id")
+                val name = json.getString("name")
+                when {
+                    id in categoryIds -> applied
+                    nameTaken(name, id) -> skipped
+                    else -> {
+                        repo.insertCategory(Category(id = id, name = name, icon = json.getString("icon"), colorHex = json.getString("color")))
+                        applied
+                    }
+                }
+            }
+            "rename_category" -> {
+                val id = change.getLong("category_id")
+                val name = change.getString("name")
+                val category = categories.firstOrNull { it.id == id }
+                when {
+                    category == null -> skipped
+                    category.name == name -> applied
+                    category.name != change.getString("from") || nameTaken(name, id) -> skipped
+                    else -> {
+                        repo.updateCategory(category.copy(name = name))
+                        applied
+                    }
+                }
+            }
+            "set_budget" -> {
+                val budget = change.getLong("budget_minor")
+                val current = Prefs.getCycleBudgetMinor(context)
+                // "from" is what the preview showed; a budget changed on the phone since then wins.
+                if (change.has("from") && current != change.getLong("from") && current != budget) {
+                    skipped
+                } else {
+                    Prefs.setCycleBudgetMinor(context, budget)
+                    applied
+                }
+            }
+            else -> skipped
         }
+    }
+
+    private suspend fun setCategories(change: JSONObject, categoryIds: Set<Long>): Outcome {
+        val to = if (change.isNull("category_id")) null else change.getLong("category_id")
+        val items = change.getJSONArray("items")
+        val total = maxOf(items.length(), 1)
+        if (to != null && to !in categoryIds) return Outcome(total, total)
+
+        val rows = repo.all().first()
+        val byId = rows.associateBy { museId(it.tx.dedupeKey) }
+        var skippedItems = 0
+        for (i in 0 until items.length()) {
+            val item = items.getJSONObject(i)
+            val row = byId[item.getString("tx_id")]
+            val from = if (item.isNull("from")) null else item.getLong("from")
+            when {
+                row == null -> skippedItems++
+                row.category?.id == to -> Unit
+                row.category?.id != from -> skippedItems++
+                else -> repo.updateTransactionCategory(row.tx.id, to)
+            }
+        }
+        if (change.optBoolean("remember")) {
+            val merchant = change.getString("merchant")
+            repo.rememberMerchantCategory(merchant, to)
+            // Purchases captured between the preview and now are "future" ones too.
+            val norm = TransactionRepository.normalizeMerchant(merchant)
+            rows.filter { it.tx.createdAtEpochMillis > change.getLong("at") && TransactionRepository.normalizeMerchant(it.tx.merchant) == norm }
+                .forEach { repo.updateTransactionCategory(it.tx.id, to) }
+        }
+        return Outcome(skippedItems, total)
     }
 
     private fun show(state: JSONObject) {
@@ -180,11 +279,15 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
         val created = state.optJSONObject("muse_key")?.getString("created_at")
         prefs.edit().putLong(KEY_LAST_SYNC, now).putString(KEY_MUSE_KEY_CREATED, created).apply()
         val log = state.getJSONArray("activity")
+        val dot = state.optJSONObject("dot")
+        val changes = dot?.optJSONArray("changes") ?: JSONArray()
         _status.value = MuseStatus(
             connected = true,
             lastSyncedAt = now,
             keyCreatedAt = created,
-            dotSessions = state.optJSONObject("dot")?.optInt("sessions") ?: 0,
+            dotSessions = dot?.optInt("sessions") ?: 0,
+            dotCanWrite = dot?.optBoolean("write") == true,
+            dotChanges = (0 until changes.length()).map { i -> changes.getJSONObject(i).let { it.getString("summary") to it.getString("status") } },
             activity = (0 until log.length()).map { i -> log.getJSONObject(i).let { it.getString("at") to it.getString("action") } },
         )
     }
@@ -230,6 +333,7 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
         private const val KEY_LAST_SYNC = "last_sync"
         private const val KEY_MUSE_KEY_CREATED = "muse_key_created"
         private const val KEY_APPLIED = "applied_changes"
+        private const val KEY_CONFLICTS = "change_conflicts"
 
         /** Stable across syncs and reinstalls, and reveals nothing about the row. The server uses the same formula. */
         fun museId(dedupeKey: String): String =
