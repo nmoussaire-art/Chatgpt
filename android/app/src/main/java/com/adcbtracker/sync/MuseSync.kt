@@ -60,7 +60,14 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
     private val mutex = Mutex()
 
     private val _status = MutableStateFlow(
-        MuseStatus(prefs.contains(KEY_DEVICE), prefs.getLong(KEY_LAST_SYNC, 0), prefs.getString(KEY_MUSE_KEY_CREATED, null))
+        MuseStatus(
+            connected = prefs.contains(KEY_DEVICE),
+            lastSyncedAt = prefs.getLong(KEY_LAST_SYNC, 0),
+            keyCreatedAt = prefs.getString(KEY_MUSE_KEY_CREATED, null),
+            // Remembered, so the permission switch never reads "off" just because the app was restarted.
+            dotSessions = prefs.getInt(KEY_DOT_SESSIONS, 0),
+            dotCanWrite = prefs.getBoolean(KEY_DOT_WRITE, false),
+        )
     )
     val status: StateFlow<MuseStatus> = _status.asStateFlow()
 
@@ -277,7 +284,12 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
     private fun show(state: JSONObject) {
         val now = System.currentTimeMillis()
         val created = state.optJSONObject("muse_key")?.getString("created_at")
-        prefs.edit().putLong(KEY_LAST_SYNC, now).putString(KEY_MUSE_KEY_CREATED, created).apply()
+        prefs.edit()
+            .putLong(KEY_LAST_SYNC, now)
+            .putString(KEY_MUSE_KEY_CREATED, created)
+            .putInt(KEY_DOT_SESSIONS, state.optJSONObject("dot")?.optInt("sessions") ?: 0)
+            .putBoolean(KEY_DOT_WRITE, state.optJSONObject("dot")?.optBoolean("write") == true)
+            .apply()
         val log = state.getJSONArray("activity")
         val dot = state.optJSONObject("dot")
         val changes = dot?.optJSONArray("changes") ?: JSONArray()
@@ -332,6 +344,8 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
         private const val KEY_DEVICE = "device_key"
         private const val KEY_LAST_SYNC = "last_sync"
         private const val KEY_MUSE_KEY_CREATED = "muse_key_created"
+        private const val KEY_DOT_SESSIONS = "dot_sessions"
+        private const val KEY_DOT_WRITE = "dot_write"
         private const val KEY_APPLIED = "applied_changes"
         private const val KEY_CONFLICTS = "change_conflicts"
 

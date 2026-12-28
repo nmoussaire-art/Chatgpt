@@ -55,6 +55,7 @@ beforeEach(async () => {
 
 test('read-only by default: no forms, and every change route refuses', async () => {
   const home = (await call('GET', '/dashboard', { cookie })).text
+  assert(home.includes('Allow Dot to make changes'))
   assert(home.includes('View only') && !home.includes('/dashboard/edit') && !home.includes('/dashboard/manage'))
   for (const path of ['/dashboard/manage', '/dashboard/edit?tx=tx_a']) assert.equal((await call('GET', path, { cookie })).status, 403)
   assert.equal((await preview({ op: 'budget', amount: '5' })).status, 403)
@@ -66,7 +67,8 @@ test('read-only by default: no forms, and every change route refuses', async () 
 
 test('turning on write keeps the sign-in, and survives a new sign-in', async () => {
   assert.equal((await allow()).body.dot.write, true)
-  assert((await call('GET', '/dashboard', { cookie })).text.includes('Changes are allowed'))
+  const on = (await call('GET', '/dashboard', { cookie })).text
+  assert(on.includes('Changes are allowed') && !on.includes('Allow Dot to make changes'))
   cookie = await signIn()
   assert((await call('GET', '/dashboard/manage', { cookie })).text.includes('Add a manual expense'))
 })

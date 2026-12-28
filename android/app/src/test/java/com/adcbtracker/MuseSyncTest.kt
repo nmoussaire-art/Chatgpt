@@ -160,6 +160,8 @@ class MuseSyncTest {
         assertEquals(403, post("/dashboard/preview", mapOf("op" to "budget", "amount" to "5"), cookie).first)
         app.muse.setDotWrite(true)
         assertTrue(app.muse.status.value.dotCanWrite)
+        // Still shown after an app restart, before any sync.
+        assertTrue(MuseSync(app, app.repo).status.value.dotCanWrite)
 
         change(mapOf("op" to "new_category", "name" to "Kids", "icon" to "K"))
         app.muse.sync()

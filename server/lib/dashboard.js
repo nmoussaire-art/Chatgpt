@@ -129,6 +129,7 @@ export function createDashboard({ store, secret, record, now, limit, audit, view
 <form method="post" action="/dashboard/logout" style="float:right"><button>Sign out</button></form>
 <h1>ADCB Tracker</h1>
 <p class="m">${canWrite ? '<b>Changes are allowed</b> (turned on from the phone)' : 'View only'} · Phone last synced: <b>${esc(when(state.synced_at))}</b></p>
+${canWrite ? '' : '<p class="m">To allow changes, the owner turns on <b>Settings → Dot dashboard → Allow Dot to make changes</b> in the phone app (version 2.9 or later), then reloads this page. No new sign-in code is needed.</p>'}
 <p>${canWrite ? '<a href="/dashboard/manage">Add expense, budget and categories</a> · ' : ''}<a href="/dashboard/history">Change history</a></p>
 <form class="inline" method="get" action="/dashboard"><label>Billing cycle <select name="cycle">${cycles
       .map((c) => `<option value="${c.ago}"${c.ago === ago ? ' selected' : ''}>${label(c)}${c.ago === 0 ? ' (current)' : ''}</option>`).join('')}</select></label><button>Show</button></form>
