@@ -53,6 +53,8 @@ test('a new Muse key replaces the old one, a new phone the old phone', async () 
   assert.equal((await call('GET', '/v1/me', { key: next })).status, 200)
   await call('POST', '/device/pair', { body: { code: 'ABCD-1234' } })
   assert.equal((await call('POST', '/device/sync', { key: dev, body: { snapshot: snapshot() } })).status, 401)
+  assert.equal((await store.read()).snapshot, undefined)
+  assert.equal((await call('GET', '/v1/me', { key: next })).status, 401)
 })
 
 test('fields that must stay on the phone are dropped even if sent', async () => {

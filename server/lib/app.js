@@ -378,7 +378,8 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
       }
       const key = newKey('dev')
       await store.update((s) => {
-        const next = { ...(s ?? {}), device_key_hash: sha256(key) }
+        // A newly paired phone starts empty: the pairing code alone never gives access to data already here.
+        const next = { device_key_hash: sha256(key), audit: s?.audit }
         audit(next, 'phone', 'paired')
         return next
       })
