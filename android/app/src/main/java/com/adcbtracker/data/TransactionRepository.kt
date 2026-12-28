@@ -116,7 +116,14 @@ class TransactionRepository(db: AppDb, customRates: Map<String, Double> = emptyM
         return transactionDao.insertIgnore(entity) != -1L
     }
 
-    suspend fun addManualTransaction(amountMinor: Long, currency: String, merchant: String, categoryId: Long?, epochMillis: Long) {
+    suspend fun addManualTransaction(
+        amountMinor: Long,
+        currency: String,
+        merchant: String,
+        categoryId: Long?,
+        epochMillis: Long,
+        dedupeKey: String = "manual_${System.currentTimeMillis()}_$amountMinor",
+    ) {
         transactionDao.insertIgnore(
             TransactionEntity(
                 source = "manual",
@@ -128,7 +135,7 @@ class TransactionRepository(db: AppDb, customRates: Map<String, Double> = emptyM
                 tsEpochMillis = epochMillis,
                 avlCreditLimitMinor = null,
                 rawText = "Manual entry",
-                dedupeKey = "manual_${System.currentTimeMillis()}_${amountMinor}",
+                dedupeKey = dedupeKey,
                 categoryId = categoryId,
             )
         )

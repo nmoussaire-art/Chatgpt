@@ -13,6 +13,7 @@ import com.adcbtracker.App
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.parser.AdcbAlertParser
 import com.adcbtracker.parser.ParsedTransaction
+import com.adcbtracker.sync.MuseSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ private suspend fun store(context: Context, source: String, parsed: ParsedTransa
         if (isNew) {
             LargeExpenseNotifier.maybeNotify(app, parsed, app.repo.rates.value)
             SpendWidget.refresh(app)
+            MuseSync.requestSoon(app)
         }
         Log.i(tag, "Transaction stored: ${parsed.amountMinor / 100.0} ${parsed.currency} at ${parsed.merchant}")
     } catch (e: Exception) {

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -148,5 +149,19 @@ class ScreenshotTest {
         compose.onAllNodesWithText("Settings").onFirst().performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Import from SMS"))
         shot("6_settings")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Connect to Muse"))
+        compose.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
+        shot("9_muse_off")
+        // With `node server/dev-server.js` running, also show it connected.
+        if (runCatching { java.net.URL("http://127.0.0.1:8787/").openStream().close() }.isSuccess) {
+            val app = ApplicationProvider.getApplicationContext<App>()
+            androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(app)
+            app.muse.baseUrl = "http://127.0.0.1:8787"
+            runBlocking { app.muse.pair("TEST-CODE") }
+            compose.waitForIdle()
+            compose.onNodeWithText("Create Muse key").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Your Muse key").fetchSemanticsNodes().isNotEmpty() }
+            shot("9b_muse_key")
+        }
     }
 }

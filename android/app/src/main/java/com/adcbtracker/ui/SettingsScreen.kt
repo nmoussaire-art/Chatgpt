@@ -66,7 +66,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-const val APP_VERSION = "2.6.0"
+const val APP_VERSION = "2.7.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -209,7 +209,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 SectionTitle("Import from SMS")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Scan your SMS inbox for ADCB transaction alerts and add any that aren't already tracked — including ones from before you installed the app. Your messages are read on your device only and never leave it. New ADCB texts are also captured automatically.",
+                    "Scan your SMS inbox for ADCB transaction alerts and add any that aren't already tracked — including ones from before you installed the app. Your messages are read on your phone only and never leave it. New ADCB texts are also captured automatically.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextMid,
                 )
@@ -333,23 +333,20 @@ fun SettingsScreen(vm: MainViewModel) {
             }
         }
 
+        item { MuseCard() }
+
         item {
             AppCard {
                 SectionTitle("About ADCB Tracker", "Version $APP_VERSION")
                 Spacer(Modifier.height(8.dp))
                 Text("New in v$APP_VERSION:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "• Purchases in USD, CAD and other currencies are converted to AED in every total\n" +
-                        "• Fixed missing purchases such as Airbnb: ADCB's newest SMS wording is recognised, and skipped ones are added automatically\n" +
-                        "• ADCB's foreign transaction fee is included when the alert mentions it\n" +
-                        "• Refunds and reversals are now subtracted from your spending\n" +
-                        "• The original amount is still shown under the AED value\n" +
-                        "• Exchange rates can be changed in Settings",
+                    "• Optional connection to Muse, Meta's assistant. It is off until you turn it on above.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("🔒 All data stays on your device. No internet required.", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                Text("🔒 Your data stays on your phone unless you turn on Connect to Muse.", style = MaterialTheme.typography.bodySmall, color = TextMid)
             }
         }
     }
@@ -424,7 +421,7 @@ private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
 }
 
-private fun ago(epochMillis: Long): String {
+internal fun ago(epochMillis: Long): String {
     val mins = (System.currentTimeMillis() - epochMillis) / 60_000
     return when {
         mins < 1 -> "just now"

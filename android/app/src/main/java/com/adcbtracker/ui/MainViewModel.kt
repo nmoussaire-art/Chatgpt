@@ -22,6 +22,7 @@ import com.adcbtracker.data.UAE_ZONE
 import com.adcbtracker.data.startMillis
 import com.adcbtracker.data.toUaeDate
 import com.adcbtracker.service.SpendWidget
+import com.adcbtracker.sync.MuseSync
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -127,6 +128,11 @@ class MainViewModel(private val app: App) : ViewModel() {
     val merchants: StateFlow<List<MerchantWithCategory>> =
         repo.merchantsWithCategories().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    init {
+        // Muse can change the budget during a sync.
+        viewModelScope.launch { app.muse.status.collect { _budget.value = Prefs.getCycleBudgetMinor(app) } }
+    }
+
     val home: StateFlow<HomeState> = combine(today, _cycleStartDay, _largeThreshold, _budget) { t, d, th, b -> HomeKey(t, d, th, b) }
         .flatMapLatest { (t, startDay, threshold, budget) ->
             val current = Cycles.cycleFor(t, startDay)
@@ -228,6 +234,7 @@ class MainViewModel(private val app: App) : ViewModel() {
     fun setBudget(minor: Long) {
         Prefs.setCycleBudgetMinor(app, minor)
         _budget.value = minor
+        MuseSync.requestSoon(app)
     }
 
     fun openDay(day: LocalDate) { _selectedDay.value = day }
@@ -242,6 +249,7 @@ class MainViewModel(private val app: App) : ViewModel() {
     fun setCycleStartDay(day: Int) {
         Prefs.setCycleStartDay(app, day)
         _cycleStartDay.value = Prefs.getCycleStartDay(app)
+        MuseSync.requestSoon(app)
     }
 
     fun setLargeThreshold(minor: Long) {
@@ -259,6 +267,7 @@ class MainViewModel(private val app: App) : ViewModel() {
     fun setRates(rates: Map<String, Double?>) {
         rates.forEach { (currency, rate) -> Prefs.setCustomRate(app, currency, rate) }
         repo.setCustomRates(Prefs.getCustomRates(app))
+        MuseSync.requestSoon(app)
         viewModelScope.launch { SpendWidget.refresh(app) }
     }
 

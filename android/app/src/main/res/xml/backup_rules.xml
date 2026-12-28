@@ -2,4 +2,5 @@
 <full-backup-content>
     <include domain="database" path="adcb_tracker.db" />
     <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="muse_sync.xml" />
 </full-backup-content>

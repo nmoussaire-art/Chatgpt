@@ -7,9 +7,11 @@ import androidx.core.content.ContextCompat
 import com.adcbtracker.data.AppDb
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.TransactionRepository
+import com.adcbtracker.sync.MuseSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class App : Application() {
@@ -17,6 +19,8 @@ class App : Application() {
     lateinit var db: AppDb
         private set
     lateinit var repo: TransactionRepository
+        private set
+    lateinit var muse: MuseSync
         private set
 
     /** Once after updating: adds purchases whose wording earlier versions didn't recognise. */
@@ -31,11 +35,15 @@ class App : Application() {
         super.onCreate()
         db = AppDb.get(this)
         repo = TransactionRepository(db, Prefs.getCustomRates(this))
+        muse = MuseSync(this, repo)
         applicationScope.launch {
             repo.populateDefaultCategoriesIfNeeded()
             runCatching { repo.repairStoredTransactions() }
             runCatching { importMissedAlerts() }
             runCatching { com.adcbtracker.service.SpendWidget.refresh(this@App) }
+            // Covers every change to the data; does nothing unless the user connected Muse.
+            if (muse.isConnected) MuseSync.schedule(this@App)
+            combine(repo.all(), repo.categories) { _, _ -> }.collect { MuseSync.requestSoon(this@App) }
         }
     }
 }
