@@ -10,9 +10,10 @@ const MAX_ATTEMPTS = 6
 export function blobStore() {
   async function read() {
     // useCache: false: the CDN could otherwise serve a copy up to a minute old.
-    const res = await get(PATH, { access: 'private', useCache: false })
+    // identity: a compressed response carries a weak ETag (W/"…"), which conditional writes reject.
+    const res = await get(PATH, { access: 'private', useCache: false, headers: { 'accept-encoding': 'identity' } })
     if (!res) return { state: null, etag: null }
-    return { state: await new Response(res.stream).json(), etag: res.blob.etag }
+    return { state: await new Response(res.stream).json(), etag: res.blob.etag.replace(/^W\//, '') }
   }
   return {
     read: async () => (await read()).state,
