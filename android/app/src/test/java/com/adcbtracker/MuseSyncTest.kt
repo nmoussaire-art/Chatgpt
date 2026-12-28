@@ -87,6 +87,31 @@ class MuseSyncTest {
         assertEquals(3, app.repo.all().first().size)
         assertTrue(app.muse.status.value.activity.isNotEmpty())
 
+        // Dot: the phone makes a code, a browser signs in once, and the phone can revoke it.
+        val code = app.muse.createDotCode()
+        fun signIn(): Pair<Int, String?> {
+            val c = URL("$base/dashboard/login").openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.doOutput = true
+            c.outputStream.use { it.write("code=$code".toByteArray()) }
+            return c.responseCode to c.getHeaderField("set-cookie")?.substringBefore(';')
+        }
+        val (status, cookie) = signIn()
+        assertEquals(303, status)
+        assertEquals(401, signIn().first)
+        fun dashboard(): Int {
+            val c = URL("$base/dashboard").openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("Cookie", cookie)
+            return c.responseCode
+        }
+        assertEquals(200, dashboard())
+        app.muse.sync()
+        assertEquals(1, app.muse.status.value.dotSessions)
+        app.muse.revokeDot()
+        assertEquals(303, dashboard())
+        assertEquals(0, app.muse.status.value.dotSessions)
+
         app.muse.revokeMuseKey()
         assertEquals(401, muse("GET", "/v1/me", key).first)
         app.muse.disconnect()

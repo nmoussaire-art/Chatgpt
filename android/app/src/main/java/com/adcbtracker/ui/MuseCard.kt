@@ -38,7 +38,75 @@ import com.adcbtracker.ui.theme.Emerald
 import com.adcbtracker.ui.theme.TextMid
 import kotlinx.coroutines.launch
 
-/** Turns the online copy for Muse on and off, and manages Muse's key. */
+/** Sign-in codes for the view-only web dashboard used by Dot in ChatGPT. */
+@Composable
+fun DotCard() {
+    val context = LocalContext.current
+    val muse = (context.applicationContext as App).muse
+    val status by muse.status.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf<String?>(null) }
+
+    fun run(action: suspend () -> Unit) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                action()
+            } catch (e: Exception) {
+                error = MuseSync.messageFor(e)
+            }
+            busy = false
+        }
+    }
+
+    AppCard {
+        SectionTitle("Dot dashboard", "A view-only web page of your spending for Dot in ChatGPT. It can't change anything.")
+        Spacer(Modifier.height(8.dp))
+        if (!status.connected) {
+            Text("Turn on Online copy above first.", style = MaterialTheme.typography.bodySmall, color = TextMid)
+        } else {
+            SelectionContainer { Text(MuseSync.DASHBOARD_URL, style = MaterialTheme.typography.bodySmall, color = Emerald) }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (status.dotSessions == 0) "No browser is signed in." else "Browsers signed in: ${status.dotSessions}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMid,
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(enabled = !busy, onClick = { run { code = muse.createDotCode() } }, modifier = Modifier.fillMaxWidth()) {
+                Text("Create sign-in code")
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(enabled = !busy, onClick = { run { muse.revokeDot() } }, modifier = Modifier.fillMaxWidth()) {
+                Text("Sign out and revoke all access")
+            }
+        }
+        error?.let {
+            Spacer(Modifier.height(8.dp))
+            Text("⚠ $it", style = MaterialTheme.typography.bodyMedium, color = Amber)
+        }
+    }
+
+    code?.let { value ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Sign-in code") },
+            text = {
+                Column {
+                    Text("Type this on the dashboard page in Dot's browser. It works once, for 10 minutes. Don't send it in a chat.")
+                    Spacer(Modifier.height(12.dp))
+                    SelectionContainer { Text(value, style = MaterialTheme.typography.headlineSmall, color = Emerald) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { code = null; run { muse.sync() } }) { Text("Done") } },
+        )
+    }
+}
+
+/** Turns the online copy on and off, and manages Muse's key. */
 @Composable
 fun MuseCard() {
     val context = LocalContext.current
@@ -68,12 +136,12 @@ fun MuseCard() {
     fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = TextMid)
 
     AppCard {
-        SectionTitle("Connect to Muse", "Optional. Lets Muse, Meta's assistant, answer questions about your spending.")
+        SectionTitle("Online copy", "Optional. Needed for the Dot dashboard below, or for Muse.")
         Spacer(Modifier.height(8.dp))
         if (!status.connected) {
             Note(
                 "Turning this on copies your purchases (date, merchant, city, amount, category), categories, budget, cycle day and exchange " +
-                    "rates to your private server. Meta receives whatever Muse reads. SMS texts, your card number and credit limit are never sent."
+                    "rates to your private server. An assistant you give access to (and its company) receives what it reads. SMS texts, your card number and credit limit are never sent."
             )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(

@@ -37,6 +37,8 @@ data class MuseStatus(
     val lastSyncedAt: Long = 0,
     /** When the current Muse key was created, or null if there is none. */
     val keyCreatedAt: String? = null,
+    /** Browsers currently signed in to the Dot dashboard. */
+    val dotSessions: Int = 0,
     /** Latest things Muse did, newest first: time to request. */
     val activity: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
@@ -98,6 +100,15 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
     }
 
     suspend fun revokeMuseKey() = show(request("DELETE", "/device/muse-key"))
+
+    /** A one-time code that signs a browser in to the view-only dashboard. Valid for 10 minutes. */
+    suspend fun createDotCode(): String {
+        sync()
+        return request("POST", "/device/dot-code", JSONObject()).getString("code")
+    }
+
+    /** Signs every browser out of the dashboard and cancels any unused code. */
+    suspend fun revokeDot() = show(request("DELETE", "/device/dot"))
 
     /** Deletes the online copy and stops syncing. */
     suspend fun disconnect() = mutex.withLock {
@@ -173,6 +184,7 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
             connected = true,
             lastSyncedAt = now,
             keyCreatedAt = created,
+            dotSessions = state.optJSONObject("dot")?.optInt("sessions") ?: 0,
             activity = (0 until log.length()).map { i -> log.getJSONObject(i).let { it.getString("at") to it.getString("action") } },
         )
     }
@@ -211,6 +223,7 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
 
     companion object {
         const val SERVER_URL = "https://adcb-tracker-muse.vercel.app"
+        const val DASHBOARD_URL = "$SERVER_URL/dashboard"
         const val WORK_TAG = "muse_sync"
 
         private const val KEY_DEVICE = "device_key"

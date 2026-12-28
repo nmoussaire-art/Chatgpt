@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { CODE_LIFETIME_MS, createDashboard, newDotCode } from './dashboard.js'
 import { openapi } from './openapi.js'
 
 const UAE_OFFSET_MS = 4 * 3600_000
@@ -8,6 +9,8 @@ const PAIR_ATTEMPTS_PER_MINUTE = 5
 const MAX_BODY_BYTES = 4_000_000
 const AUDIT_ENTRIES = 300
 const READ_AUDIT_INTERVAL_MS = 3600_000
+/** Unchanged syncs move "last synced" forward at most this often, to save storage writes. */
+const SYNC_TIME_STEP_MS = 10 * 60_000
 
 class ApiError extends Error {
   constructor(status, code, message, headers = {}) {
@@ -237,21 +240,6 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
     }],
   ]
 
-  function budgetView(v) {
-    const { start, end } = cycle(v.cycleDay, 0)
-    const spent = v.txs.filter((t) => t.ts >= start && t.ts < end).reduce((n, t) => n + t.aed_minor, 0)
-    const daysLeft = Math.ceil((end - now()) / DAY_MS)
-    const set = v.budget > 0
-    return {
-      currency: 'AED',
-      budget: set ? money(v.budget) : null,
-      cycle: { from: isoUae(start), to: isoUae(end), days_left_including_today: daysLeft },
-      spent: money(spent),
-      remaining: set ? money(v.budget - spent) : null,
-      safe_to_spend_per_day: set ? money(Math.max(0, Math.floor((v.budget - spent) / daysLeft))) : null,
-    }
-  }
-
   /** Each returns the change to queue and how to show the result. */
   const museWrites = [
     ['POST', /^\/v1\/transactions$/, 201, ({ v, input, changeId }) => {
@@ -283,9 +271,28 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
 
     ['PATCH', /^\/v1\/budget$/, 200, ({ input }) => ({
       change: { type: 'set_budget', budget_minor: input.budget === null ? 0 : amountMinor(input.budget, 'budget') },
-      show: budgetView,
+      show: (after) => budgetView(after),
     })],
   ]
+
+  function budgetView(v, range = cycle(v.cycleDay, 0)) {
+    const { start, end } = range
+    const spent = v.txs.filter((t) => t.ts >= start && t.ts < end).reduce((n, t) => n + t.aed_minor, 0)
+    const daysLeft = Math.max(0, Math.ceil((end - now()) / DAY_MS))
+    const set = v.budget > 0
+    return {
+      currency: 'AED',
+      budget: set ? money(v.budget) : null,
+      cycle: { from: isoUae(start), to: isoUae(end), days_left_including_today: daysLeft },
+      spent: money(spent),
+      remaining: set ? money(v.budget - spent) : null,
+      safe_to_spend_per_day: set && daysLeft ? money(Math.max(0, Math.floor((v.budget - spent) / daysLeft))) : null,
+    }
+  }
+
+  const dashboard = createDashboard({
+    store, now, limit, audit, view, cycle, budgetView, newKey, wellFormed, sha256, sameText, isoUae, uaeDate, ApiError,
+  })
 
   async function muse(req, url) {
     const { state, hash } = await authenticate(req, 'muse')
@@ -365,6 +372,10 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
   const deviceView = (s) => ({
     pending: s.pending ?? [],
     muse_key: s.muse_key ? { created_at: s.muse_key.created_at } : null,
+    dot: {
+      sessions: (s.dot?.sessions ?? []).filter((x) => x.expires > now()).length,
+      signed_in_at: s.dot?.sessions?.at(-1)?.created_at ?? null,
+    },
     activity: (s.audit ?? []).filter((a) => a.key === 'muse').slice(0, 10).map(({ at, action }) => ({ at, action })),
   })
 
@@ -406,7 +417,8 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
         return reply(200, await change((s) => {
           const pending = (s.pending ?? []).filter((c) => !applied.has(c.id))
           const unchanged = pending.length === (s.pending ?? []).length && JSON.stringify(s.snapshot) === JSON.stringify(snapshot)
-          return unchanged ? {} : { state: { ...s, snapshot, pending, synced_at: isoUae(now()) } }
+          if (unchanged && now() - Date.parse(s.synced_at) < SYNC_TIME_STEP_MS) return {}
+          return { state: { ...s, snapshot, pending, synced_at: isoUae(now()) } }
         }))
       }
       case 'POST /device/muse-key': {
@@ -421,6 +433,20 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
         return reply(200, await change((s) => {
           audit(s, 'phone', 'revoked Muse key')
           return { state: { ...s, muse_key: null } }
+        }))
+      case 'POST /device/dot-code': {
+        const code = newDotCode()
+        const expires = now() + CODE_LIFETIME_MS
+        await change((s) => {
+          audit(s, 'phone', 'created Dot code')
+          return { state: { ...s, dot: { sessions: s.dot?.sessions ?? [], code: { hash: sha256(code.replaceAll('-', '')), expires } } } }
+        })
+        return reply(201, { code, expires_at: isoUae(expires), url: `${url.origin}/dashboard` })
+      }
+      case 'DELETE /device/dot':
+        return reply(200, await change((s) => {
+          audit(s, 'phone', 'revoked Dot')
+          return { state: { ...s, dot: null } }
         }))
       case 'DELETE /device':
         await store.clear()
@@ -437,6 +463,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
       if (url.pathname === '/') return reply(200, { service: 'ADCB Tracker API', docs: '/openapi.json' })
       if (url.pathname.startsWith('/v1/')) return await muse(req, url)
       if (url.pathname.startsWith('/device')) return await device(req, url)
+      if (url.pathname === '/dashboard' || url.pathname.startsWith('/dashboard/')) return await dashboard(req, url)
       throw notFound()
     } catch (e) {
       if (e instanceof ApiError) return reply(e.status, { error: { code: e.code, message: e.message } }, e.headers)

@@ -66,7 +66,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-const val APP_VERSION = "2.7.0"
+const val APP_VERSION = "2.8.0"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -335,18 +335,20 @@ fun SettingsScreen(vm: MainViewModel) {
 
         item { MuseCard() }
 
+        item { DotCard() }
+
         item {
             AppCard {
                 SectionTitle("About ADCB Tracker", "Version $APP_VERSION")
                 Spacer(Modifier.height(8.dp))
                 Text("New in v$APP_VERSION:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "• Optional connection to Muse, Meta's assistant. It is off until you turn it on above.",
+                    "• Optional view-only web dashboard for Dot in ChatGPT, with a one-time sign-in code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("🔒 Your data stays on your phone unless you turn on Connect to Muse.", style = MaterialTheme.typography.bodySmall, color = TextMid)
+                Text("🔒 Your data stays on your phone unless you turn on Online copy.", style = MaterialTheme.typography.bodySmall, color = TextMid)
             }
         }
     }

@@ -3,6 +3,10 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
+## v2.8.0 (2026-12-28)
+- View-only web dashboard at `/dashboard` for Dot (ChatGPT): billing cycles, budget, categories, search.
+- "Dot dashboard" card in Settings: one-time sign-in code and revoke. "Connect to Muse" is now "Online copy".
+
 ## v2.7.0 (2026-12-28)
 - Optional "Connect to Muse": a small API (see `server/`, live at adcb-tracker-muse.vercel.app) that Meta's Muse agent can read and make safe
   changes through. Off by default. SMS texts, card numbers and the credit limit are never uploaded.

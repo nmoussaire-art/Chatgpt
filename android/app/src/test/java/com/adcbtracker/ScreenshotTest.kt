@@ -149,7 +149,7 @@ class ScreenshotTest {
         compose.onAllNodesWithText("Settings").onFirst().performClick()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Import from SMS"))
         shot("6_settings")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Connect to Muse"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Dot dashboard"))
         compose.onNode(hasScrollToNodeAction()).performTouchInput { swipeUp() }
         shot("9_muse_off")
         // With `node server/dev-server.js` running, also show it connected.
@@ -162,6 +162,11 @@ class ScreenshotTest {
             compose.onNodeWithText("Create Muse key").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Your Muse key").fetchSemanticsNodes().isNotEmpty() }
             shot("9b_muse_key")
+            compose.onNodeWithText("Done").performClick()
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Dot dashboard"))
+            compose.onNodeWithText("Create sign-in code").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Sign-in code").fetchSemanticsNodes().isNotEmpty() }
+            shot("9c_dot_code")
         }
     }
 }
