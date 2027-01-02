@@ -3,6 +3,11 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
+## v2.10.1 (2027-01-03)
+- Much simpler budget screen: one list of what is left per category, adding up to the remaining budget. Bills, big
+  payments and options are behind "Show". Home shows this list instead of a second "By category" card.
+- "Safe to spend per day" is again the remaining budget divided by the days left.
+
 ## v2.10.0 (2027-01-02)
 - Smart plan: shares the cycle budget between categories from your own history, always adds up to the budget and
   recalculates on every purchase, budget change and new cycle. Works on the phone only, without internet.

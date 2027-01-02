@@ -125,6 +125,16 @@ class SmartPlanTest {
     }
 
     @Test
+    fun whatIsLeftAddsUpToTheRemainingBudget() {
+        for (extra in listOf(emptyList(), listOf(tx(today, 2_700, travel, "Airline q"), tx(today, 400, subs, "Cinema club"), tx(today, 350, dining, "Cafe q")))) {
+            val p = plan(7_500, extra)
+            assertEquals(750_000L - extra.sumOf { it.spendMinor }, p.leftToSpendMinor)
+            assertEquals(p.leftToSpendMinor, p.categories.sumOf { it.remainingMinor } + p.reserveLeftMinor + p.freeMinor)
+            assertEquals(p.leftToSpendMinor / 21, p.safePerDayMinor)
+        }
+    }
+
+    @Test
     fun fixedAmountsAreKept() {
         val p = plan(5_800, settings = schoolApart.copy(locked = mapOf(1L to 150_000L)))
         assertEquals(150_000L, p.of(dining).plannedMinor)

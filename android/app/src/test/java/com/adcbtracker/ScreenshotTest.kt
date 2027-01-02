@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -47,11 +48,12 @@ class ScreenshotTest {
             "MAX" to "DUBAI-AE", "UPCO MINIBOUNCE ALRE" to "ABU DHABI-AE", "STARBUCKS" to "ABU DHABI-AE",
             "AMAZON.AE" to "DUBAI-AE", "NOON" to "DUBAI-AE",
         )
-        for (m in 0..2) for ((name, aed, back) in listOf(Triple("NETFLIX COM", 8_600L, 12L), Triple("CLASSPASS MONTHLY", 35_900L, 5L))) {
+        for (m in 0..2) for ((name, aed, back) in listOf(Triple("NETFLIX COM", 8_600L, 12L), Triple("CLASSPASS MONTHLY", 35_900L, 5L), Triple("HOME TRANSFER", 250_000L, 9L))) {
             app.repo.ingestParsed("sms", ParsedTransaction("XX1332", aed, "AED", name, null, LocalDate.now(UAE_ZONE).minusMonths(m.toLong()).minusDays(back).atTime(8, 0), null, "seed $name $m"))
         }
         app.repo.mapMerchantToCategory("NETFLIX COM", 9)
         app.repo.mapMerchantToCategory("CLASSPASS MONTHLY", 9)
+        app.repo.mapMerchantToCategory("HOME TRANSFER", 7)
         val rnd = Random(7)
         val today = LocalDate.now(UAE_ZONE)
         for (d in 0..70) {
@@ -70,6 +72,7 @@ class ScreenshotTest {
         app.repo.mapMerchantToCategory("TALABAT", 1)
         app.repo.mapMerchantToCategory("STARBUCKS", 1)
         app.repo.mapMerchantToCategory("MAX", 3)
+        app.repo.mapMerchantToCategory("AMAZON.AE", 3)
         val cycleStart = com.adcbtracker.data.Cycles.cycleFor(today, 24).start
         app.repo.ingestParsed(
             "sms",
@@ -83,7 +86,7 @@ class ScreenshotTest {
     }
 
     private fun waitForHome() {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Smart plan").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Budget by category").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun scrollTo(text: String) { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text, substring = true)) }
@@ -112,7 +115,9 @@ class ScreenshotTest {
         org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
         waitForHome()
         scrollTo("need a category")
-        compose.onNodeWithText("need a category", substring = true).performClick()
+        // Pressed directly: cards above may still be growing, which moves it away from a screen position.
+        compose.onNodeWithText("need a category", substring = true)
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitUntil(5000) { compose.onAllNodesWithText("AIRBNB").fetchSemanticsNodes().isNotEmpty() }
         shot("7_uncategorized_sheet")
         compose.onAllNodesWithText("AIRBNB").onFirst().performClick()
@@ -138,11 +143,11 @@ class ScreenshotTest {
         waitForHome()
         // The screen was opened before the sample data was added.
         androidx.lifecycle.ViewModelProvider(compose.activity)[com.adcbtracker.ui.MainViewModel::class.java].setBudget(1_500_000L)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("free to spend", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Smart plan"))
+        compose.waitUntil(5000) { compose.onAllNodesWithText("What is left in each").fetchSemanticsNodes().isNotEmpty() }
         shot("10_home_plan")
-        compose.onNodeWithText("Smart plan").performClick()
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Free to spend").fetchSemanticsNodes().isNotEmpty() }
+        scrollTo("Budget by category")
+        compose.onNodeWithText("Budget by category").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("a day", substring = true).fetchSemanticsNodes().isNotEmpty() }
         shot("10b_plan")
         compose.onNodeWithText("+").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("AED 15,500").fetchSemanticsNodes().isNotEmpty() }
@@ -151,11 +156,13 @@ class ScreenshotTest {
         compose.onNodeWithText("Use this").performClick()
         compose.waitForIdle()
         org.junit.Assert.assertEquals(1_550_000L, com.adcbtracker.data.Prefs.getCycleBudgetMinor(app))
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Categories"))
-        shot("10d_plan_categories")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Big payments"))
-        shot("10e_plan_big")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Plan alerts"))
+        scrollTo("Bills, big payments and options")
+        shot("10d_plan_list")
+        compose.onNodeWithText("Show").performClick()
+        compose.waitForIdle()
+        scrollTo("Regular bills")
+        shot("10e_plan_bills")
+        scrollTo("Plan alerts")
         shot("10g_plan_end")
     }
 

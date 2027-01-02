@@ -57,7 +57,6 @@ fun InsightsScreen(vm: MainViewModel) {
     val selectedDay by vm.selectedDay.collectAsStateWithLifecycle()
     val s = state
 
-    val plan by vm.plan.collectAsStateWithLifecycle()
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 24.dp),
@@ -142,7 +141,6 @@ fun InsightsScreen(vm: MainViewModel) {
                         spentMinor = s.budgetSpentMinor,
                         daysLeftIncludingToday = if (isCurrentCycle) cur.cycle.lengthDays - elapsedDays + 1 else 0,
                         projectedMinor = s.budgetProjectedMinor,
-                        plannedPerDayMinor = if (isCurrentCycle) plan?.safePerDayMinor else null,
                     )
                 }
             }

@@ -21,8 +21,8 @@ android {
         applicationId = "com.adcbtracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "2.10.0"
+        versionCode = 18
+        versionName = "2.10.1"
     }
 
     signingConfigs {

@@ -31,7 +31,12 @@ data class CategoryPlan(
     val billsDueMinor: Long,
     val forecastMinor: Long,
     val isLocked: Boolean,
+    /** Nothing but regular bills, like a monthly transfer. */
+    val isBillOnly: Boolean,
 ) {
+    /** Everything this category still has, bills to come included. */
+    val remainingMinor: Long get() = (limitMinor - spentMinor).coerceAtLeast(0)
+    val isUsedUp: Boolean get() = !isOver && remainingMinor < 1_000
     val leftMinor: Long get() = limitMinor - spentMinor - billsDueMinor
     val movedMinor: Long get() = limitMinor - plannedMinor
     val isOver: Boolean get() = spentMinor + billsDueMinor > plannedMinor + 1_000
@@ -67,14 +72,17 @@ data class BudgetPlan(
     val bills: List<RecurringBill>,
     val suggestions: List<YearlySuggestion>,
     val busyPeriods: List<BusyPeriod>,
+    /** What changed in the plan during this cycle. */
     val notes: List<String>,
+    /** Bills that look late, higher than usual or paid twice. */
+    val billNotes: List<String>,
     val learnedFromCycles: Int,
     val bigThresholdMinor: Long,
 ) {
     val reserveLeftMinor: Long get() = (reserveMinor - bigSpentMinor).coerceAtLeast(0)
 
-    /** What can still be spent freely once bills and big payments are set aside. */
-    val leftToSpendMinor: Long get() = (categories.sumOf { it.leftMinor.coerceAtLeast(0) } + freeMinor - uncoveredMinor).coerceAtLeast(0)
+    /** Simply what is left of the budget; the categories and the big-payments row add up to it. */
+    val leftToSpendMinor: Long get() = (budgetMinor - spentMinor).coerceAtLeast(0)
     val safePerDayMinor: Long get() = leftToSpendMinor / daysLeft
 }
 
@@ -208,7 +216,7 @@ object SmartPlan {
         val moves = rebalance(live, share, now.bigTotal, savedBeforeMinor)
 
         val plans = live.map { l ->
-            CategoryPlan(l.item.category, l.item.usual, l.planned, l.limit, l.spent, l.due, l.forecast, l.item.locked != null)
+            CategoryPlan(l.item.category, l.item.usual, l.planned, l.limit, l.spent, l.due, l.forecast, l.item.locked != null, l.item.bills > 0 && l.item.flexible < l.item.usual / 10)
         }.sortedByDescending { it.plannedMinor }
         val inCycle = byStart[cycle.start].orEmpty()
         val separateSpent = all.filter { it.category?.id in settings.separate && cycle.contains(it.date) }.sumOf { it.spendMinor }
@@ -232,7 +240,8 @@ object SmartPlan {
             bills = billsNow.filter { it.isActive }.sortedByDescending { it.amountMinor },
             suggestions = yearly(counted, billsNow, today, maxOf(threshold, budget / 10), settings),
             busyPeriods = busyPeriods(cycle, byStart, pastCycles, cycleStartDay, leaveOut = largest),
-            notes = moves.notes + billNotes(billsNow, cycle, today),
+            notes = moves.notes,
+            billNotes = billNotes(billsNow, cycle, today),
             learnedFromCycles = recent.size,
             bigThresholdMinor = threshold,
         )
@@ -318,7 +327,7 @@ object SmartPlan {
             if (need <= 0 || sum <= 0) return
             val target = minOf(need, sum)
             room.forEach { (l, r) ->
-                val amount = minOf(need, Math.ceil(r.toDouble() * target / sum).toLong(), r)
+                val amount = minOf(need, Math.ceil(r.toDouble() * target / sum / 1_000).toLong() * 1_000, r)
                 l.limit -= amount
                 need -= amount
                 if (amount > 0) from += l.item.name to amount
@@ -335,11 +344,11 @@ object SmartPlan {
         val notes = mutableListOf<String>()
         val worthTelling = over.filterValues { it > 1_000 }
         if (worthTelling.isNotEmpty() || overBig > 1_000) {
-            val who = (worthTelling.entries.sortedByDescending { it.value }.map { "${it.key.item.name} by ${aed(it.value)}" } +
-                listOfNotNull(if (overBig > 0) "big payments by ${aed(overBig)}" else null))
-            notes += "Over plan: ${who.joinToString(", ")}."
+            val who = (worthTelling.entries.sortedByDescending { it.value }.map { it.key.item.name } +
+                listOfNotNull(if (overBig > 0) "big payments" else null))
+            val wentOver = "${listed(who).replaceFirstChar(Char::uppercase)} went over"
             val sources = from.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }.entries.sortedByDescending { it.value }
-            if (sources.isNotEmpty()) notes += "Covered by " + sources.take(4).joinToString(", ") { "${it.key} (${aed(it.value)})" } + (if (sources.size > 4) " and others" else "") + "."
+            notes += if (sources.isEmpty()) "$wentOver." else "$wentOver, so there is now less for ${listed(sources.take(3).map { it.key })}."
         }
         if (need > 100) {
             notes += "${aed(need)} can't be covered any more: this cycle will go over your budget."
@@ -347,6 +356,9 @@ object SmartPlan {
         if (share.fixedTooMuch > 0) notes += "The amounts you fixed are ${aed(share.fixedTooMuch)} more than the whole budget."
         return Moves(notes, share.reserve + overBig - reserve, share.free - free, need + share.fixedTooMuch)
     }
+
+    private fun listed(items: List<String>) =
+        if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
 
     private fun aed(minor: Long) = "AED %,d".format(java.util.Locale.US, Math.round(minor / 100.0))
 

@@ -61,12 +61,11 @@ object SpendWidget {
         val budget = Prefs.getCycleBudgetMinor(context)
         val separate = app.plans.settings.value.separate
         val budgetSpent = txs.filter { it.category?.id !in separate }.sumOf { it.spendMinor }
-        val plan = if (budget > 0) app.plans.current(today) else null
         val daysLeft = cycle.lengthDays - cycle.dayIndex(today)
         val footer = when {
             budget <= 0 -> "Day ${cycle.dayIndex(today) + 1} of ${cycle.lengthDays} · ${daysLeft - 1} days to statement"
             budgetSpent > budget -> "Over budget by ${formatMoney(budgetSpent - budget)}"
-            else -> "Safe to spend ${formatMoney(plan?.safePerDayMinor ?: ((budget - budgetSpent) / daysLeft))}/day"
+            else -> "Safe to spend ${formatMoney((budget - budgetSpent) / daysLeft)}/day"
         }
 
         val open = PendingIntent.getActivity(
@@ -133,7 +132,7 @@ object PlanNotifier {
         val (level, title, text) = when {
             over >= 2_000 -> Triple(
                 "over", "$name is over plan by ${formatWhole(over)}",
-                if (plan.uncoveredMinor > 0) "This cycle is heading over your budget." else "The plan moved money from other categories. Safe to spend: ${formatWhole(plan.safePerDayMinor)}/day.",
+                if (plan.uncoveredMinor > 0) "This cycle is heading over your budget." else "There is now less for other categories, so you can still stay on budget.",
             )
             c.isAtRisk && c.spentMinor * 100 >= c.plannedMinor * 80 ->
                 Triple("near", "$name: ${formatWhole(c.leftMinor.coerceAtLeast(0))} left for $days", "At this pace it won't last until the statement.")

@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.adcbtracker.data.BudgetPlan
 import com.adcbtracker.data.DaySummary
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.toUaeDate
@@ -97,9 +96,10 @@ fun HomeScreen(vm: MainViewModel, onOpenPlan: () -> Unit) {
             }
         }
 
-        item { CycleHeroCard(state, plan) }
+        item { CycleHeroCard(state) }
 
-        plan?.let { p -> item { PlanCard(p, hasBudget = state.budgetMinor > 0, onClick = onOpenPlan) } }
+        val shownPlan = plan?.takeIf { state.budgetMinor > 0 }
+        if (plan != null) item { PlanCard(shownPlan, onClick = onOpenPlan) }
 
         if (state.uncategorizedCount > 0 && state.cycle != null) {
             item {
@@ -154,7 +154,8 @@ fun HomeScreen(vm: MainViewModel, onOpenPlan: () -> Unit) {
             }
         }
 
-        state.cycle?.takeIf { it.categories.isNotEmpty() }?.let { cycle ->
+        // With a plan, its card already lists the categories.
+        state.cycle?.takeIf { shownPlan == null && it.categories.isNotEmpty() }?.let { cycle ->
             item {
                 AppCard {
                     SectionTitle("By category", "This billing cycle · tap to see transactions")
@@ -198,7 +199,7 @@ fun HomeScreen(vm: MainViewModel, onOpenPlan: () -> Unit) {
 }
 
 @Composable
-private fun CycleHeroCard(state: HomeState, plan: BudgetPlan?) {
+private fun CycleHeroCard(state: HomeState) {
     val cycle = state.cycle ?: return
     val dayNo = cycle.cycle.dayIndex(state.today) + 1
     val prev = state.previousCycleSameDay
@@ -241,9 +242,9 @@ private fun CycleHeroCard(state: HomeState, plan: BudgetPlan?) {
             Spacer(Modifier.height(14.dp))
             BudgetPanel(
                 state.budgetMinor, state.budgetSpentMinor, cycle.cycle.lengthDays - dayNo + 1, state.budgetProjectedMinor,
-                plannedPerDayMinor = plan?.safePerDayMinor,
             )
-            if (state.budgetSpentMinor != cycle.totalMinor) {
+            // A few dirhams of difference aren't worth a line.
+            if (abs(cycle.totalMinor - state.budgetSpentMinor) >= 10_000) {
                 Text(
                     "${formatMoney(cycle.totalMinor - state.budgetSpentMinor)} this cycle is from a separate budget and isn't counted",
                     style = MaterialTheme.typography.bodySmall,

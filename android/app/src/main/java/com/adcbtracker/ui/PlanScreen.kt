@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,77 +79,80 @@ private const val BUDGET_STEP_MINOR = 50_000L
 private val dayMonth: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.US)
 private val dayMonthYear: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
-/** Short version for Home: what is left and which categories need attention. */
+/** Short version for Home; [plan] is null while no budget is set. */
 @Composable
-fun PlanCard(plan: BudgetPlan, hasBudget: Boolean, onClick: () -> Unit) {
+fun PlanCard(plan: BudgetPlan?, onClick: () -> Unit) {
     AppCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                SectionTitle("Smart plan")
-                Text(
-                    if (hasBudget) "${formatWhole(plan.leftToSpendMinor)} free to spend, ${plan.daysLeft} day${if (plan.daysLeft == 1) "" else "s"} left"
-                    else "You usually need about ${formatWhole(plan.neededMinor)}. Tap to set a budget.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextMid,
-                )
-            }
+            SectionTitle(
+                "Budget by category",
+                if (plan == null) "Set a budget and it is shared between your categories" else "What is left in each",
+                Modifier.weight(1f),
+            )
             Text("›", style = MaterialTheme.typography.headlineMedium, color = Emerald)
         }
-        val shown = (plan.categories.filter { it.isOver || it.isAtRisk } + plan.categories.filter { it.plannedMinor > 0 && it.leftMinor > 0 })
-            .distinct().take(4)
-        shown.forEach {
-            Spacer(Modifier.height(12.dp))
-            CategoryPlanRow(it, compact = true)
+        if (plan == null) return@AppCard
+        val open = plan.categories.filter { !it.isUsedUp }
+        (open.filter { it.isOver } + open.filter { !it.isOver }).take(5).forEach {
+            Spacer(Modifier.height(14.dp))
+            CategoryPlanRow(it)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("See all", style = MaterialTheme.typography.labelLarge, color = Emerald)
+    }
+}
+
+/** One line per category: what is left, and a bar for what is used. */
+@Composable
+private fun PlanRow(icon: @Composable () -> Unit, name: String, value: String, detail: String, fraction: Float, color: Color, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon()
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row {
+                Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = color)
+            }
+            Spacer(Modifier.height(6.dp))
+            ProgressBar(fraction, color)
+            Spacer(Modifier.height(4.dp))
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = TextMid)
         }
     }
 }
 
 @Composable
-private fun CategoryPlanRow(c: CategoryPlan, compact: Boolean = false, onClick: (() -> Unit)? = null) {
-    val used = c.spentMinor + c.billsDueMinor
-    val color = when {
-        c.isOver -> Coral
-        c.isAtRisk -> Amber
-        else -> Emerald
-    }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = if (compact) 0.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CategoryBadge(c.category, size = 34)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row {
-                Text(
-                    c.category?.name ?: "Uncategorized", style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        c.isOver -> "${formatWhole(used - c.plannedMinor)} over"
-                        c.leftMinor <= 0 -> "All used"
-                        else -> "${formatWhole(c.leftMinor)} left"
-                    },
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = color,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            ProgressBar(if (c.limitMinor > 0) used.toFloat() / c.limitMinor else 1f, color)
-            if (!compact) {
-                Spacer(Modifier.height(4.dp))
-                val details = listOfNotNull(
-                    "${formatWhole(c.spentMinor)} of ${formatWhole(c.plannedMinor)}",
-                    if (c.billsDueMinor > 0) "${formatWhole(c.billsDueMinor)} in bills to come" else null,
-                    if (c.movedMinor <= -2_000) "${formatWhole(-c.movedMinor)} moved to other categories" else null,
-                    if (c.isAtRisk) "may not last the cycle" else null,
-                    if (c.isLocked) "fixed by you" else null,
-                )
-                Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = TextMid)
-            }
-        }
-    }
+private fun CategoryPlanRow(c: CategoryPlan, onClick: (() -> Unit)? = null) {
+    val limit = if (c.isOver) c.plannedMinor else c.limitMinor
+    val fraction = if (limit > 0) c.spentMinor.toFloat() / limit else 1f
+    PlanRow(
+        icon = { CategoryBadge(c.category, size = 36) },
+        name = c.category?.name ?: "Uncategorized",
+        value = when {
+            c.isOver -> "${formatWhole(c.spentMinor + c.billsDueMinor - c.plannedMinor)} over"
+            c.isUsedUp -> if (c.isBillOnly) "Paid ✓" else "All used"
+            else -> "${formatWhole(c.remainingMinor)} left"
+        },
+        detail = (if (limit > 0) "Spent ${formatWhole(c.spentMinor)} of ${formatWhole(limit).removePrefix("AED ")}" else "Spent ${formatWhole(c.spentMinor)}, not planned") +
+            if (c.isOver && c.billsDueMinor > 0) ", ${formatWhole(c.billsDueMinor)} in bills to come" else "",
+        fraction = if (c.isOver) 1f else fraction,
+        color = when {
+            c.isOver -> Coral
+            c.isUsedUp -> TextMid
+            fraction > 0.85f -> Amber
+            else -> Emerald
+        },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun EmojiIcon(emoji: String) {
+    Text(emoji, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.width(36.dp))
 }
 
 @Composable
@@ -158,6 +162,7 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit) {
     val tried by vm.tryBudget.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<CategoryPlan?>(null) }
+    var showMore by rememberSaveable { mutableStateOf(false) }
     var addingPayment by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { vm.tryBudget(null) } }
 
@@ -169,49 +174,63 @@ fun PlanScreen(vm: MainViewModel, onBack: () -> Unit) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                Text("Smart plan", style = MaterialTheme.typography.headlineMedium)
+                Text("My budget", style = MaterialTheme.typography.headlineMedium)
             }
         }
         val plan = shown ?: return@LazyColumn
 
         item { BudgetCard(vm, plan, budget, tried) }
 
-        if (plan.notes.isNotEmpty()) item {
+        item {
             AppCard {
-                SectionTitle("Worth knowing")
+                SectionTitle("Left in each category", "Tap one to change it")
                 plan.notes.forEach {
                     Spacer(Modifier.height(8.dp))
                     Text(it, style = MaterialTheme.typography.bodyMedium)
                 }
-            }
-        }
-
-        item {
-            AppCard {
-                SectionTitle("Categories", "Learned from your last ${plan.learnedFromCycles} cycle${if (plan.learnedFromCycles == 1) "" else "s"}. Tap one to change it.")
-                Spacer(Modifier.height(8.dp))
-                plan.categories.forEach { c -> CategoryPlanRow(c) { editing = c } }
-            }
-        }
-
-        item { BigPaymentsCard(vm, plan) { addingPayment = true } }
-
-        if (plan.bills.isNotEmpty()) item { BillsCard(plan) }
-
-        if (plan.busyPeriods.isNotEmpty()) item {
-            AppCard {
-                SectionTitle("Expensive periods", "These cost more than usual last year")
-                plan.busyPeriods.forEach {
-                    Spacer(Modifier.height(8.dp))
-                    LabelValue(it.cycle.label(includeYear = false), "+${it.percentAboveUsual}%", Amber)
+                // Finished ones go last.
+                val (done, open) = plan.categories.partition { it.isUsedUp }
+                open.forEach { c ->
+                    Spacer(Modifier.height(16.dp))
+                    CategoryPlanRow(c) { editing = c }
+                }
+                if (plan.reserveMinor > 0) {
+                    Spacer(Modifier.height(16.dp))
+                    PlanRow(
+                        icon = { EmojiIcon("🧳") }, name = "Big payments",
+                        value = if (plan.reserveLeftMinor < 1_000) "All used" else "${formatWhole(plan.reserveLeftMinor)} left",
+                        detail = "For flights, insurance, repairs and other payments over ${formatWhole(plan.bigThresholdMinor)}",
+                        fraction = plan.bigSpentMinor.toFloat() / plan.reserveMinor,
+                        color = if (plan.reserveLeftMinor < 1_000) TextMid else Emerald,
+                    )
+                }
+                if (plan.freeMinor >= 1_000) {
+                    Spacer(Modifier.height(16.dp))
+                    PlanRow(
+                        icon = { EmojiIcon("💰") }, name = "Extra", value = "${formatWhole(plan.freeMinor)} left",
+                        detail = "More than you usually need, so you can save it", fraction = 0f, color = Emerald,
+                    )
+                }
+                done.forEach { c ->
+                    Spacer(Modifier.height(16.dp))
+                    CategoryPlanRow(c) { editing = c }
                 }
             }
         }
 
         item {
-            SeparateCard(vm, plan, categories)
+            AppCard(onClick = { showMore = !showMore }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle("Bills, big payments and options", modifier = Modifier.weight(1f))
+                    Text(if (showMore) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = Emerald)
+                }
+            }
         }
+        if (!showMore) return@LazyColumn
 
+        if (plan.bills.isNotEmpty()) item { BillsCard(plan) }
+        item { BigPaymentsCard(vm, plan) { addingPayment = true } }
+        item { SeparateCard(vm, plan, categories) }
         item { AlertsCard() }
     }
 
@@ -250,23 +269,17 @@ private fun BudgetCard(vm: MainViewModel, plan: BudgetPlan, budget: Long, tried:
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = Ink2)
         Spacer(Modifier.height(10.dp))
-        LabelValue("Spent", formatWhole(plan.spentMinor))
-        LabelValue("Bills to come", formatWhole(plan.categories.sumOf { it.billsDueMinor }))
-        LabelValue("Set aside for big payments", formatWhole(plan.reserveLeftMinor))
-        LabelValue("Free to spend", formatWhole(plan.leftToSpendMinor), Emerald)
-        LabelValue("Per day, ${plan.daysLeft} day${if (plan.daysLeft == 1) "" else "s"} left", formatWhole(plan.safePerDayMinor), Emerald)
-        Spacer(Modifier.height(8.dp))
-        val gap = plan.neededMinor - plan.budgetMinor
-        Text(
-            when {
-                plan.isTight -> "You usually need about ${formatWhole(plan.neededMinor)}. This budget is ${formatWhole(gap)} lower, so every category is cut hard. It will be difficult to keep."
-                gap > 2_000 -> "You usually need about ${formatWhole(plan.neededMinor)}, so the plan saves ${formatWhole(gap)}, mostly on things you can cut back."
-                else -> "You usually need about ${formatWhole(plan.neededMinor)}, so this budget fits." +
-                    if (plan.freeMinor > 2_000) " ${formatWhole(plan.freeMinor)} isn't needed and can be saved." else ""
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (plan.isTight) Coral else TextMid,
-        )
+        val days = "${plan.daysLeft} day${if (plan.daysLeft == 1) "" else "s"}"
+        if (plan.spentMinor > plan.budgetMinor) {
+            Text("Over budget by ${formatWhole(plan.spentMinor - plan.budgetMinor)}", style = MaterialTheme.typography.titleLarge, color = Coral)
+        } else {
+            Text("${formatWhole(plan.safePerDayMinor)} a day", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Emerald)
+            Text("${formatWhole(plan.leftToSpendMinor)} left for $days", style = MaterialTheme.typography.bodyMedium, color = TextMid)
+        }
+        if (plan.isTight) {
+            Spacer(Modifier.height(8.dp))
+            Text("You usually spend about ${formatWhole(plan.neededMinor)}, so this budget will be hard to keep.", style = MaterialTheme.typography.bodyMedium, color = Amber)
+        }
     }
     if (typing) AmountDialog("Budget per cycle", amount, onDismiss = { typing = false }) { if (it > 0) vm.tryBudget(it); typing = false }
 }
@@ -318,7 +331,11 @@ private fun BigPaymentsCard(vm: MainViewModel, plan: BudgetPlan, onAdd: () -> Un
 @Composable
 private fun BillsCard(plan: BudgetPlan) {
     AppCard {
-        SectionTitle("Regular bills", "Found in your history. Money for them is kept aside.")
+        SectionTitle("Regular bills", "Found in your history and already included above")
+        plan.billNotes.forEach {
+            Spacer(Modifier.height(8.dp))
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = Amber)
+        }
         val due = plan.billsDue.toSet()
         plan.bills.sortedBy { it.nextDate }.forEach { b -> BillRow(b, b in due) }
     }

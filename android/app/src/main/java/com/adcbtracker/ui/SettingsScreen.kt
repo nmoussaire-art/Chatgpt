@@ -66,7 +66,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-const val APP_VERSION = "2.10.0"
+const val APP_VERSION = "2.10.1"
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -195,7 +195,7 @@ fun SettingsScreen(vm: MainViewModel) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "The Smart plan on Home shares it between your categories and adjusts when you change it.",
+                    "Budget by category on Home shares it between your categories and adjusts when you change it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
                 )
@@ -343,8 +343,8 @@ fun SettingsScreen(vm: MainViewModel) {
                 Spacer(Modifier.height(8.dp))
                 Text("New in v$APP_VERSION:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "• Smart plan: shares your budget between categories, learns from your history, and adjusts as you spend or change the budget.\n" +
-                        "• Finds your regular bills and keeps money aside for them and for big payments.\n" +
+                    "• Budget by category: one simple list of what is left in each. It adapts as you spend or change the budget.\n" +
+                        "• Safe to spend per day is again your remaining budget divided by the days left.\n" +
                         "• School has its own budget and no longer counts in this one.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMid,
