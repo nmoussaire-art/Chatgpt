@@ -14,6 +14,7 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import android.os.Build
 import com.adcbtracker.App
 import com.adcbtracker.MainActivity
 import com.adcbtracker.R
@@ -25,6 +26,7 @@ import com.adcbtracker.data.toUaeDate
 import com.adcbtracker.parser.AdcbAlertParser
 import com.adcbtracker.parser.ParsedTransaction
 import com.adcbtracker.ui.components.formatMoney
+import com.adcbtracker.ui.components.formatWhole
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -57,11 +59,14 @@ object SpendWidget {
         val todayTotal = txs.filter { it.tx.tsEpochMillis.toUaeDate() == today }.sumOf { it.spendMinor }
         val cycleTotal = txs.sumOf { it.spendMinor }
         val budget = Prefs.getCycleBudgetMinor(context)
+        val separate = app.plans.settings.value.separate
+        val budgetSpent = txs.filter { it.category?.id !in separate }.sumOf { it.spendMinor }
+        val plan = if (budget > 0) app.plans.current(today) else null
         val daysLeft = cycle.lengthDays - cycle.dayIndex(today)
         val footer = when {
             budget <= 0 -> "Day ${cycle.dayIndex(today) + 1} of ${cycle.lengthDays} · ${daysLeft - 1} days to statement"
-            cycleTotal > budget -> "Over budget by ${formatMoney(cycleTotal - budget)}"
-            else -> "Safe to spend ${formatMoney((budget - cycleTotal) / daysLeft)}/day"
+            budgetSpent > budget -> "Over budget by ${formatMoney(budgetSpent - budget)}"
+            else -> "Safe to spend ${formatMoney(plan?.safePerDayMinor ?: ((budget - budgetSpent) / daysLeft))}/day"
         }
 
         val open = PendingIntent.getActivity(
@@ -109,5 +114,51 @@ object LargeExpenseNotifier {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(p.raw.hashCode(), n)
+    }
+}
+
+/** Tells the user when the category they just spent in is running out, and what the plan did about it. */
+object PlanNotifier {
+    private const val CHANNEL_ID = "smart_plan"
+
+    suspend fun maybeNotify(app: App) {
+        if (!Prefs.getPlanNotify(app) || Prefs.getCycleBudgetMinor(app) <= 0) return
+        val today = LocalDate.now(UAE_ZONE)
+        val newest = app.repo.all().first().maxByOrNull { it.tx.id } ?: return
+        val plan = app.plans.current(today) ?: return
+        val c = plan.categories.firstOrNull { it.category?.id == newest.category?.id } ?: return
+        val name = c.category?.name ?: "Uncategorized"
+        val days = "${plan.daysLeft} day${if (plan.daysLeft == 1) "" else "s"}"
+        val over = c.spentMinor + c.billsDueMinor - c.plannedMinor
+        val (level, title, text) = when {
+            over >= 2_000 -> Triple(
+                "over", "$name is over plan by ${formatWhole(over)}",
+                if (plan.uncoveredMinor > 0) "This cycle is heading over your budget." else "The plan moved money from other categories. Safe to spend: ${formatWhole(plan.safePerDayMinor)}/day.",
+            )
+            c.isAtRisk && c.spentMinor * 100 >= c.plannedMinor * 80 ->
+                Triple("near", "$name: ${formatWhole(c.leftMinor.coerceAtLeast(0))} left for $days", "At this pace it won't last until the statement.")
+            else -> return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        if (!Prefs.claimPlanAlert(app, plan.cycle.start.toString(), "$level ${c.category?.id}")) return
+
+        val nm = app.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Smart plan", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val open = PendingIntent.getActivity(
+            app, 2, Intent(app, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_spend)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(app).notify("plan ${c.category?.id}".hashCode(), n)
     }
 }

@@ -101,7 +101,11 @@ private fun HowRow(label: String, value: String) {
 
 /** Budget progress with how much can still be spent per day. */
 @Composable
-fun BudgetPanel(budgetMinor: Long, spentMinor: Long, daysLeftIncludingToday: Int, projectedMinor: Long?) {
+fun BudgetPanel(
+    budgetMinor: Long, spentMinor: Long, daysLeftIncludingToday: Int, projectedMinor: Long?,
+    /** From the smart plan: what is left per day once bills and big payments are set aside. */
+    plannedPerDayMinor: Long? = null,
+) {
     val remaining = budgetMinor - spentMinor
     val fraction = spentMinor.toFloat() / budgetMinor
     val over = remaining < 0
@@ -126,10 +130,13 @@ fun BudgetPanel(budgetMinor: Long, spentMinor: Long, daysLeftIncludingToday: Int
         val line = when {
             over -> "Over budget by ${formatMoney(-remaining)}"
             daysLeftIncludingToday > 0 ->
-                "Safe to spend ${formatMoney(remaining / daysLeftIncludingToday)}/day for the next $daysLeftIncludingToday day${if (daysLeftIncludingToday == 1) "" else "s"}"
+                "Safe to spend ${formatMoney(plannedPerDayMinor ?: (remaining / daysLeftIncludingToday))}/day for the next $daysLeftIncludingToday day${if (daysLeftIncludingToday == 1) "" else "s"}"
             else -> "${formatMoney(remaining)} left"
         }
         Text(line, style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.SemiBold)
+        if (!over && plannedPerDayMinor != null && daysLeftIncludingToday > 0) {
+            Text("After bills and money set aside for big payments", style = MaterialTheme.typography.bodySmall, color = TextMid)
+        }
         if (!over && projectedMinor != null && projectedMinor > budgetMinor) {
             Text(
                 "At your usual pace you'd go over by about ${formatMoney(projectedMinor - budgetMinor)}",

@@ -3,6 +3,13 @@
 Source code lives in `android/` (Kotlin + Jetpack Compose). Build with
 `cd android && ./gradlew assembleRelease` (needs a `keystore.properties` with the signing key).
 
+## v2.10.0 (2027-01-02)
+- Smart plan: shares the cycle budget between categories from your own history, always adds up to the budget and
+  recalculates on every purchase, budget change and new cycle. Works on the phone only, without internet.
+- Finds regular bills, sets money aside for big payments, suggests last year's yearly payments, and moves money
+  between categories when one goes over. Amounts can be fixed per category. Optional alerts.
+- Categories with a separate budget (Education by default) no longer count in the budget, here or on the dashboard.
+
 ## v2.9.0 (2026-12-28)
 - "Allow Dot to make changes" switch (off by default): create and rename categories, move one or all of a
   merchant's transactions (optionally future ones), add manual expenses, set the budget. Preview and confirm

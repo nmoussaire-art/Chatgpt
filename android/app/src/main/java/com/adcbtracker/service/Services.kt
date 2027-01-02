@@ -27,6 +27,7 @@ private suspend fun store(context: Context, source: String, parsed: ParsedTransa
         Prefs.setLastCapturedTx(app, System.currentTimeMillis())
         if (isNew) {
             LargeExpenseNotifier.maybeNotify(app, parsed, app.repo.rates.value)
+            runCatching { PlanNotifier.maybeNotify(app) }.onFailure { Log.w(tag, "Plan alert failed", it) }
             SpendWidget.refresh(app)
             MuseSync.requestSoon(app)
         }

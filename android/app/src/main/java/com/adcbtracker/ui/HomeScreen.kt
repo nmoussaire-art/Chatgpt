@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.adcbtracker.data.BudgetPlan
 import com.adcbtracker.data.DaySummary
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.toUaeDate
@@ -54,7 +55,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-fun HomeScreen(vm: MainViewModel) {
+fun HomeScreen(vm: MainViewModel, onOpenPlan: () -> Unit) {
+    val plan by vm.plan.collectAsStateWithLifecycle()
     val state by vm.home.collectAsStateWithLifecycle()
     val threshold by vm.largeThreshold.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -95,7 +97,9 @@ fun HomeScreen(vm: MainViewModel) {
             }
         }
 
-        item { CycleHeroCard(state) }
+        item { CycleHeroCard(state, plan) }
+
+        plan?.let { p -> item { PlanCard(p, hasBudget = state.budgetMinor > 0, onClick = onOpenPlan) } }
 
         if (state.uncategorizedCount > 0 && state.cycle != null) {
             item {
@@ -194,7 +198,7 @@ fun HomeScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun CycleHeroCard(state: HomeState) {
+private fun CycleHeroCard(state: HomeState, plan: BudgetPlan?) {
     val cycle = state.cycle ?: return
     val dayNo = cycle.cycle.dayIndex(state.today) + 1
     val prev = state.previousCycleSameDay
@@ -235,7 +239,17 @@ private fun CycleHeroCard(state: HomeState) {
         }
         if (state.budgetMinor > 0) {
             Spacer(Modifier.height(14.dp))
-            BudgetPanel(state.budgetMinor, cycle.totalMinor, cycle.cycle.lengthDays - dayNo + 1, state.projection?.totalMinor)
+            BudgetPanel(
+                state.budgetMinor, state.budgetSpentMinor, cycle.cycle.lengthDays - dayNo + 1, state.budgetProjectedMinor,
+                plannedPerDayMinor = plan?.safePerDayMinor,
+            )
+            if (state.budgetSpentMinor != cycle.totalMinor) {
+                Text(
+                    "${formatMoney(cycle.totalMinor - state.budgetSpentMinor)} this cycle is from a separate budget and isn't counted",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMid,
+                )
+            }
         }
     }
 }

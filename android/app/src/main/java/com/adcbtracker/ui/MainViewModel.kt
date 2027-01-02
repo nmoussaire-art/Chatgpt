@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.adcbtracker.App
+import com.adcbtracker.data.BudgetPlan
 import com.adcbtracker.data.Category
 import com.adcbtracker.data.Cycle
 import com.adcbtracker.data.CycleStats
@@ -12,6 +13,7 @@ import com.adcbtracker.data.Cycles
 import com.adcbtracker.data.DaySummary
 import com.adcbtracker.data.HOME_CURRENCY
 import com.adcbtracker.data.MerchantWithCategory
+import com.adcbtracker.data.PlanSettings
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.Projection
 import com.adcbtracker.data.Projections
@@ -23,6 +25,7 @@ import com.adcbtracker.data.startMillis
 import com.adcbtracker.data.toUaeDate
 import com.adcbtracker.service.SpendWidget
 import com.adcbtracker.sync.MuseSync
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -31,10 +34,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -58,6 +63,9 @@ data class HomeState(
     val hasAnyTransactions: Boolean = false,
     val projection: Projection? = null,
     val budgetMinor: Long = 0,
+    /** Spending that counts towards the budget: without categories that have their own. */
+    val budgetSpentMinor: Long = 0,
+    val budgetProjectedMinor: Long? = null,
     /** Latest available credit limit reported by ADCB, with the time it was reported. */
     val availableLimitMinor: Long? = null,
     val availableLimitAt: Long = 0,
@@ -77,12 +85,14 @@ data class InsightsState(
     /** Only for the current cycle. */
     val projection: Projection?,
     val budgetMinor: Long,
+    val budgetSpentMinor: Long,
+    val budgetProjectedMinor: Long?,
 )
 
 private val COMMON_CURRENCIES = listOf("USD", "CAD", "EUR", "GBP")
 
-private data class HomeKey(val today: LocalDate, val startDay: Int, val threshold: Long, val budget: Long)
-private data class InsightsKey(val today: LocalDate, val startDay: Int, val ago: Int, val threshold: Long, val budget: Long)
+private data class HomeKey(val today: LocalDate, val startDay: Int, val threshold: Long, val budget: Long, val separate: Set<Long>)
+private data class InsightsKey(val home: HomeKey, val ago: Int)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(private val app: App) : ViewModel() {
@@ -133,8 +143,32 @@ class MainViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch { app.muse.status.collect { _budget.value = Prefs.getCycleBudgetMinor(app) } }
     }
 
-    val home: StateFlow<HomeState> = combine(today, _cycleStartDay, _largeThreshold, _budget) { t, d, th, b -> HomeKey(t, d, th, b) }
-        .flatMapLatest { (t, startDay, threshold, budget) ->
+    private val key: Flow<HomeKey> = combine(today, _cycleStartDay, _largeThreshold, _budget, app.plans.settings) { t, d, th, b, s ->
+        HomeKey(t, d, th, b, s.separate)
+    }.distinctUntilChanged()
+
+    val planSettings: StateFlow<PlanSettings> = app.plans.settings
+
+    private val _tryBudget = MutableStateFlow<Long?>(null)
+    /** A budget being tried out on the plan screen; not saved yet. */
+    val tryBudget: StateFlow<Long?> = _tryBudget.asStateFlow()
+
+    /** Rebuilt whenever a purchase, category, setting, budget or the date changes. */
+    val plan: StateFlow<BudgetPlan?> = planFlow(key.map { it to false })
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** [plan], but with [tryBudget] while one is being tried. */
+    val shownPlan: StateFlow<BudgetPlan?> = planFlow(
+        combine(key, _tryBudget) { k, b -> if (b == null) k to false else k.copy(budget = b) to true }
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private fun planFlow(keys: Flow<Pair<HomeKey, Boolean>>): Flow<BudgetPlan?> =
+        combine(keys, repo.all(), repo.categories, app.plans.settings) { (k, isPreview), txs, cats, settings ->
+            app.plans.build(txs, cats, k.today, k.startDay, k.budget, k.threshold, settings, isPreview)
+        }.conflate().flowOn(Dispatchers.Default)
+
+    val home: StateFlow<HomeState> = key
+        .flatMapLatest { (t, startDay, threshold, budget, separate) ->
             val current = Cycles.cycleFor(t, startDay)
             val previous = Cycles.cycleAgo(t, startDay, 1)
             val past = (1..3).map { Cycles.cycleAgo(t, startDay, it) }
@@ -145,6 +179,7 @@ class MainViewModel(private val app: App) : ViewModel() {
                 val week = txs.filter { !it.tx.tsEpochMillis.toUaeDate().isBefore(weekStart) }
                 val cur = Stats.forCycle(current, txs, t)
                 val prev = Stats.forCycle(previous, txs, t)
+                val counted = txs.filter { it.category?.id !in separate }
                 HomeState(
                     today = t,
                     todayTotal = byDay[t]?.totalMinor ?: 0,
@@ -160,6 +195,8 @@ class MainViewModel(private val app: App) : ViewModel() {
                     hasAnyTransactions = count > 0,
                     projection = Projections.project(current, txs, t, past, threshold),
                     budgetMinor = budget,
+                    budgetSpentMinor = counted.filter { current.contains(it.tx.tsEpochMillis.toUaeDate()) }.sumOf { it.spendMinor },
+                    budgetProjectedMinor = Projections.project(current, counted, t, past, threshold).totalMinor,
                     availableLimitMinor = txs.firstOrNull { it.tx.avlCreditLimitMinor != null }?.tx?.avlCreditLimitMinor,
                     availableLimitAt = txs.firstOrNull { it.tx.avlCreditLimitMinor != null }?.tx?.tsEpochMillis ?: 0,
                     uncategorizedCount = txs.count { it.category == null && current.contains(it.tx.tsEpochMillis.toUaeDate()) },
@@ -168,10 +205,9 @@ class MainViewModel(private val app: App) : ViewModel() {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState(LocalDate.now(UAE_ZONE)))
 
-    val insights: StateFlow<InsightsState?> = combine(today, _cycleStartDay, _cyclesAgo, _largeThreshold, _budget) { t, d, a, th, b ->
-        InsightsKey(t, d, a, th, b)
-    }
-        .flatMapLatest { (t, startDay, ago, threshold, budget) ->
+    val insights: StateFlow<InsightsState?> = combine(key, _cyclesAgo, ::InsightsKey)
+        .flatMapLatest { (home, ago) ->
+            val (t, startDay, threshold, budget, separate) = home
             val oldest = Cycles.cycleAgo(t, startDay, maxOf(11, ago + 1))
             repo.since(oldest.startMillis).map { txs ->
                 val current = Cycles.cycleAgo(t, startDay, ago)
@@ -180,6 +216,8 @@ class MainViewModel(private val app: App) : ViewModel() {
                     val c = Cycles.cycleAgo(t, startDay, i)
                     c to txs.filter { c.contains(it.tx.tsEpochMillis.toUaeDate()) }.sumOf { it.spendMinor }
                 }
+                val past = (1..3).map { Cycles.cycleAgo(t, startDay, it) }
+                val counted = txs.filter { it.category?.id !in separate }
                 InsightsState(
                     today = t,
                     cyclesAgo = ago,
@@ -187,9 +225,11 @@ class MainViewModel(private val app: App) : ViewModel() {
                     previous = Stats.forCycle(previous, txs, t),
                     history = history,
                     projection = if (ago == 0) {
-                        Projections.project(current, txs, t, (1..3).map { Cycles.cycleAgo(t, startDay, it) }, threshold)
+                        Projections.project(current, txs, t, past, threshold)
                     } else null,
                     budgetMinor = budget,
+                    budgetSpentMinor = counted.filter { current.contains(it.tx.tsEpochMillis.toUaeDate()) }.sumOf { it.spendMinor },
+                    budgetProjectedMinor = if (ago == 0) Projections.project(current, counted, t, past, threshold).totalMinor else null,
                 )
             }
         }
@@ -235,6 +275,14 @@ class MainViewModel(private val app: App) : ViewModel() {
         Prefs.setCycleBudgetMinor(app, minor)
         _budget.value = minor
         MuseSync.requestSoon(app)
+    }
+
+    fun tryBudget(minor: Long?) { _tryBudget.value = minor?.coerceAtLeast(0) }
+
+    fun updatePlan(change: (PlanSettings) -> PlanSettings) {
+        app.plans.update(change)
+        MuseSync.requestSoon(app)
+        viewModelScope.launch { SpendWidget.refresh(app) }
     }
 
     fun openDay(day: LocalDate) { _selectedDay.value = day }

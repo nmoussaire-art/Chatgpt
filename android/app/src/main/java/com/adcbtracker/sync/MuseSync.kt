@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.adcbtracker.App
 import com.adcbtracker.data.Category
+import com.adcbtracker.data.PlanStore
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.TransactionRepository
 import com.adcbtracker.data.TransactionWithCategory
@@ -159,6 +160,7 @@ class MuseSync(private val context: Context, private val repo: TransactionReposi
             .put("budget_minor", Prefs.getCycleBudgetMinor(context))
             .put("cycle_start_day", Prefs.getCycleStartDay(context))
             .put("rates", JSONObject(repo.rates.value as Map<*, *>))
+            .put("separate_category_ids", JSONArray(PlanStore.parse(Prefs.getPlanSettings(context)).separate.toList()))
         return JSONObject().put("transactions", transactions).put("categories", categories).put("settings", settings)
     }
 

@@ -17,6 +17,11 @@ object Prefs {
     private const val KEY_RATE_PREFIX = "fx_rate_"
     private const val KEY_LARGE_EXPENSE_NOTIFY = "large_expense_notify"
 
+    private const val KEY_PLAN_SETTINGS = "plan_settings"
+    private const val KEY_PLAN_NOTIFY = "plan_notify"
+    private const val KEY_PLAN_ALERTS = "plan_alerts"
+    private const val KEY_CYCLE_BUDGET_PREFIX = "cycle_budget_of_"
+
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
@@ -65,6 +70,35 @@ object Prefs {
 
     fun setCycleBudgetMinor(context: Context, minor: Long) =
         prefs(context).edit().putLong(KEY_CYCLE_BUDGET_MINOR, minor.coerceAtLeast(0)).apply()
+
+    /** The budget each cycle had, keyed by the cycle's first day. */
+    fun getCycleBudgets(context: Context): Map<String, Long> =
+        prefs(context).all.mapNotNull { (key, value) ->
+            if (key.startsWith(KEY_CYCLE_BUDGET_PREFIX) && value is Long) key.removePrefix(KEY_CYCLE_BUDGET_PREFIX) to value else null
+        }.toMap()
+
+    fun recordCycleBudget(context: Context, cycleStart: String, minor: Long) {
+        val key = KEY_CYCLE_BUDGET_PREFIX + cycleStart
+        if (prefs(context).getLong(key, 0L) != minor) prefs(context).edit().putLong(key, minor).apply()
+    }
+
+    /** What the user told the smart plan, as JSON; null until something is changed. */
+    fun getPlanSettings(context: Context): String? = prefs(context).getString(KEY_PLAN_SETTINGS, null)
+
+    fun setPlanSettings(context: Context, json: String) = prefs(context).edit().putString(KEY_PLAN_SETTINGS, json).apply()
+
+    fun getPlanNotify(context: Context): Boolean = prefs(context).getBoolean(KEY_PLAN_NOTIFY, true)
+
+    fun setPlanNotify(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean(KEY_PLAN_NOTIFY, enabled).apply()
+
+    /** True the first time [alert] is seen in the cycle starting on [cycleStart]. */
+    fun claimPlanAlert(context: Context, cycleStart: String, alert: String): Boolean {
+        val seen = prefs(context).getStringSet(KEY_PLAN_ALERTS, emptySet()).orEmpty().filter { it.startsWith("$cycleStart ") }.toSet()
+        val id = "$cycleStart $alert"
+        if (id in seen) return false
+        prefs(context).edit().putStringSet(KEY_PLAN_ALERTS, seen + id).apply()
+        return true
+    }
 
     /** Post a phone notification when a captured transaction is at or above the large-expense threshold. */
     fun getLargeExpenseNotify(context: Context): Boolean = prefs(context).getBoolean(KEY_LARGE_EXPENSE_NOTIFY, true)

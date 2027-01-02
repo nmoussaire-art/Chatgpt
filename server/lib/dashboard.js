@@ -98,7 +98,7 @@ export function createDashboard({ store, secret, record, now, limit, audit, view
     const sum = (rows) => rows.reduce((n, t) => n + t.aed_minor, 0)
     const ago = Math.min(Math.max(Number.parseInt(query.get('cycle') ?? '0', 10) || 0, 0), cycles.length - 1)
     const selected = cycles[ago]
-    const budget = budgetView(v)
+    const budget = budgetView(v, selected)
     const current = ago === 0
 
     const nameOf = (t) => v.categories.get(t.category_id)?.name ?? 'Uncategorized'
@@ -123,6 +123,7 @@ export function createDashboard({ store, secret, record, now, limit, audit, view
     }
     const card = (name, value, note = '') => `<div class="card"><div class="m">${name}</div><div class="big">${value}</div><div class="m">${note}</div></div>`
     const money = (value) => (value === null ? 'No budget' : aed(Math.round(value * 100)))
+    const notCounted = budget.not_counted_categories.length ? esc(`, not counting ${budget.not_counted_categories.join(', ')}`) : ''
     const categoryNames = [...new Set([...v.categories.values()].map((c) => c.name)), 'Uncategorized']
 
     return page(200, 'ADCB Tracker', `
@@ -136,9 +137,9 @@ ${canWrite ? '' : '<p class="m">To allow changes, the owner turns on <b>Settings
 <h2>${current ? 'Current' : 'Past'} cycle: ${label(selected)}</h2>
 <div class="cards">
 ${card('Total spending', aed(total), `${selected.rows.length} transactions, refunds subtracted`)}
-${current ? card('Budget remaining', money(budget.remaining), budget.budget === null ? '' : `of ${money(budget.budget)} budget`)
+${current ? card('Budget remaining', money(budget.remaining), budget.budget === null ? '' : `of ${money(budget.budget)} budget${notCounted}`)
       + card('Safe to spend per day', money(budget.safe_to_spend_per_day), `${budget.cycle.days_left_including_today} days left including today`)
-      : card('Against today’s budget', v.budget > 0 ? aed(v.budget - total) : 'No budget', v.budget > 0 ? 'left over at cycle end (past budgets are not stored)' : '')}
+      : card('Against today’s budget', v.budget > 0 ? money(budget.remaining) : 'No budget', v.budget > 0 ? `left over at cycle end (past budgets are not stored)${notCounted}` : '')}
 </div>
 <h2>By category</h2>
 <table><tr><th>Category</th><th class="r">Transactions</th><th class="r">Total</th></tr>${[...groups]

@@ -135,6 +135,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
     return {
       txs: [...txs.values()].sort((a, b) => b.ts - a.ts || (a.id < b.id ? 1 : -1)),
       categories, budget, cycleDay: s.settings.cycle_start_day ?? 1, rates: s.settings.rates ?? {},
+      separate: new Set(s.settings.separate_category_ids ?? []),
     }
   }
 
@@ -297,7 +298,8 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
 
   function budgetView(v, range = cycle(v.cycleDay, 0)) {
     const { start, end } = range
-    const spent = v.txs.filter((t) => t.ts >= start && t.ts < end).reduce((n, t) => n + t.aed_minor, 0)
+    // Categories the phone marks as paid from another budget (such as school) don't count here.
+    const spent = v.txs.filter((t) => t.ts >= start && t.ts < end && !v.separate.has(t.category_id)).reduce((n, t) => n + t.aed_minor, 0)
     const daysLeft = Math.max(0, Math.ceil((end - now()) / DAY_MS))
     const set = v.budget > 0
     return {
@@ -305,6 +307,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
       budget: set ? money(v.budget) : null,
       cycle: { from: isoUae(start), to: isoUae(end), days_left_including_today: daysLeft },
       spent: money(spent),
+      not_counted_categories: [...v.separate].filter((id) => v.categories.has(id)).map((id) => v.categories.get(id).name),
       remaining: set ? money(v.budget - spent) : null,
       safe_to_spend_per_day: set && daysLeft ? money(Math.max(0, Math.floor((v.budget - spent) / daysLeft))) : null,
     }
@@ -386,6 +389,7 @@ export function createApp({ store, pairingCode, secret, now = Date.now }) {
       settings: {
         budget_minor: whole(input.settings.budget_minor), cycle_start_day: whole(input.settings.cycle_start_day),
         rates: Object.fromEntries(Object.entries(input.settings.rates ?? {}).filter(([k, r]) => /^[A-Z]{3}$/.test(k) && r > 0)),
+        separate_category_ids: (Array.isArray(input.settings.separate_category_ids) ? input.settings.separate_category_ids : []).map(whole),
       },
     }
   }

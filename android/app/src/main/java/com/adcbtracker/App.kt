@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.adcbtracker.data.AppDb
+import com.adcbtracker.data.PlanStore
 import com.adcbtracker.data.Prefs
 import com.adcbtracker.data.TransactionRepository
 import com.adcbtracker.sync.MuseSync
@@ -19,6 +20,8 @@ class App : Application() {
     lateinit var db: AppDb
         private set
     lateinit var repo: TransactionRepository
+        private set
+    lateinit var plans: PlanStore
         private set
     lateinit var muse: MuseSync
         private set
@@ -35,6 +38,7 @@ class App : Application() {
         super.onCreate()
         db = AppDb.get(this)
         repo = TransactionRepository(db, Prefs.getCustomRates(this))
+        plans = PlanStore(this, repo)
         muse = MuseSync(this, repo)
         applicationScope.launch {
             repo.populateDefaultCategoriesIfNeeded()

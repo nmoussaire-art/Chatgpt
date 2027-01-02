@@ -47,6 +47,11 @@ class ScreenshotTest {
             "MAX" to "DUBAI-AE", "UPCO MINIBOUNCE ALRE" to "ABU DHABI-AE", "STARBUCKS" to "ABU DHABI-AE",
             "AMAZON.AE" to "DUBAI-AE", "NOON" to "DUBAI-AE",
         )
+        for (m in 0..2) for ((name, aed, back) in listOf(Triple("NETFLIX COM", 8_600L, 12L), Triple("CLASSPASS MONTHLY", 35_900L, 5L))) {
+            app.repo.ingestParsed("sms", ParsedTransaction("XX1332", aed, "AED", name, null, LocalDate.now(UAE_ZONE).minusMonths(m.toLong()).minusDays(back).atTime(8, 0), null, "seed $name $m"))
+        }
+        app.repo.mapMerchantToCategory("NETFLIX COM", 9)
+        app.repo.mapMerchantToCategory("CLASSPASS MONTHLY", 9)
         val rnd = Random(7)
         val today = LocalDate.now(UAE_ZONE)
         for (d in 0..70) {
@@ -77,6 +82,12 @@ class ScreenshotTest {
         com.adcbtracker.data.Prefs.setCycleBudgetMinor(app, 1_500_000L)
     }
 
+    private fun waitForHome() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Smart plan").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun scrollTo(text: String) { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text, substring = true)) }
+
     private fun shot(name: String) {
         compose.waitForIdle()
         Thread.sleep(300)
@@ -99,18 +110,21 @@ class ScreenshotTest {
     @Test
     fun sheets() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Daily spending").fetchSemanticsNodes().isNotEmpty() }
+        waitForHome()
+        scrollTo("need a category")
         compose.onNodeWithText("need a category", substring = true).performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("AIRBNB").fetchSemanticsNodes().isNotEmpty() }
         shot("7_uncategorized_sheet")
-        compose.onAllNodesWithText("AIR CANADA").onFirst().performClick()
+        compose.onAllNodesWithText("AIRBNB").onFirst().performClick()
         shot("8_transaction_sheet")
     }
 
     @Test
     fun homeAndDaySheet() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Daily spending").fetchSemanticsNodes().isNotEmpty() }
+        waitForHome()
         shot("1_home")
+        scrollTo("This week")
         compose.onAllNodesWithText("Yesterday").onFirst().performClick()
         shot("2_home_day_sheet")
         compose.onAllNodesWithText("AIRBNB").onFirst().performClick()
@@ -118,9 +132,37 @@ class ScreenshotTest {
     }
 
     @Test
+    fun plan() {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
+        val app = ApplicationProvider.getApplicationContext<App>()
+        waitForHome()
+        // The screen was opened before the sample data was added.
+        androidx.lifecycle.ViewModelProvider(compose.activity)[com.adcbtracker.ui.MainViewModel::class.java].setBudget(1_500_000L)
+        compose.waitUntil(5000) { compose.onAllNodesWithText("free to spend", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Smart plan"))
+        shot("10_home_plan")
+        compose.onNodeWithText("Smart plan").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Free to spend").fetchSemanticsNodes().isNotEmpty() }
+        shot("10b_plan")
+        compose.onNodeWithText("+").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("AED 15,500").fetchSemanticsNodes().isNotEmpty() }
+        shot("10c_plan_trying_budget")
+        org.junit.Assert.assertEquals(1_500_000L, com.adcbtracker.data.Prefs.getCycleBudgetMinor(app))
+        compose.onNodeWithText("Use this").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(1_550_000L, com.adcbtracker.data.Prefs.getCycleBudgetMinor(app))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Categories"))
+        shot("10d_plan_categories")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Big payments"))
+        shot("10e_plan_big")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Plan alerts"))
+        shot("10g_plan_end")
+    }
+
+    @Test
     fun insights() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Daily spending").fetchSemanticsNodes().isNotEmpty() }
+        waitForHome()
         compose.onAllNodesWithText("Insights").onFirst().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText("Spending calendar").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("PROJECTED AT STATEMENT").onFirst().performClick()
@@ -141,7 +183,7 @@ class ScreenshotTest {
     @Test
     fun otherTabs() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
-        compose.waitUntil(5000) { compose.onAllNodesWithText("Daily spending").fetchSemanticsNodes().isNotEmpty() }
+        waitForHome()
         compose.onAllNodesWithText("Expenses").onFirst().performClick()
         shot("4_transactions")
         compose.onAllNodesWithText("Categories").onFirst().performClick()

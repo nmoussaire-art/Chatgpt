@@ -41,6 +41,7 @@ import com.adcbtracker.ui.CategoriesScreen
 import com.adcbtracker.ui.HomeScreen
 import com.adcbtracker.ui.InsightsScreen
 import com.adcbtracker.ui.MainViewModel
+import com.adcbtracker.ui.PlanScreen
 import com.adcbtracker.ui.SettingsScreen
 import com.adcbtracker.ui.TransactionsScreen
 import com.adcbtracker.ui.components.CategorySheet
@@ -59,6 +60,8 @@ private enum class Screen(val route: String, val label: String, val icon: ImageV
     Categories("categories", "Categories", Icons.Default.Category),
     Settings("settings", "Settings", Icons.Default.Settings),
 }
+
+private const val PLAN_ROUTE = "plan"
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels { MainViewModel.Factory(application as App) }
@@ -130,7 +133,8 @@ class MainActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     NavHost(nav, startDestination = Screen.Home.route, modifier = Modifier.fillMaxSize().padding(padding)) {
-                        composable(Screen.Home.route) { HomeScreen(vm) }
+                        composable(Screen.Home.route) { HomeScreen(vm, onOpenPlan = { nav.navigate(PLAN_ROUTE) }) }
+                        composable(PLAN_ROUTE) { PlanScreen(vm, onBack = { nav.popBackStack() }) }
                         composable(Screen.Insights.route) { InsightsScreen(vm) }
                         composable(Screen.Transactions.route) { TransactionsScreen(vm) }
                         composable(Screen.Categories.route) { CategoriesScreen(vm) }

@@ -49,6 +49,9 @@ fun formatMoney(minor: Long, currency: String = "AED"): String {
     return "$currency $sign$whole.${"%02d".format(abs % 100)}"
 }
 
+/** Whole dirhams, for plans and estimates where fils are noise. */
+fun formatWhole(minor: Long): String = String.format(Locale.US, "AED %,d", Math.round(minor / 100.0))
+
 /** AED value of a transaction; "≈" marks one converted with an exchange rate. */
 fun aedLabel(item: TransactionWithCategory): String = when (item.aed.source) {
     AedAmount.Source.AED, AedAmount.Source.LIMIT -> formatMoney(item.aed.minor)

@@ -106,7 +106,7 @@ export const openapi = (origin) => ({
       }),
       Budget: object({
         currency: string, budget: nullable(number), cycle: object({ from: time, to: time, days_left_including_today: { type: 'integer' } }),
-        spent: number, remaining: nullable(number), safe_to_spend_per_day: nullable(number),
+        spent: number, not_counted_categories: list(string), remaining: nullable(number), safe_to_spend_per_day: nullable(number),
       }),
       Summary: object({
         from: time, to: time, currency: string, total: number, transaction_count: { type: 'integer' },

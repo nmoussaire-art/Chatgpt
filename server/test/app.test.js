@@ -88,6 +88,18 @@ test('summary and budget follow the billing cycle and subtract refunds', async (
   assert.equal((await call('GET', '/v1/summary?cycles_ago=1', { key: muse })).body.total, 70)
   const b = (await call('GET', '/v1/budget', { key: muse })).body
   assert.deepEqual([b.spent, b.remaining, b.cycle.days_left_including_today], [442.25, 9557.75, 27])
+  assert.deepEqual(b.not_counted_categories, [])
+})
+
+test('categories with their own budget are left out of the budget, not out of the spending', async () => {
+  const s = snapshot()
+  s.settings.separate_category_ids = [3]
+  await call('POST', '/device/sync', { key: dev, body: { snapshot: s } })
+  const b = (await call('GET', '/v1/budget', { key: muse })).body
+  assert.deepEqual([b.spent, b.remaining, b.not_counted_categories], [342.25, 9657.75, ['Shopping']])
+  assert.equal((await call('GET', '/v1/summary', { key: muse })).body.total, 442.25)
+  s.settings.separate_category_ids = ['x']
+  assert.equal((await call('POST', '/device/sync', { key: dev, body: { snapshot: s } })).status, 400)
 })
 
 test('writes show immediately, then reach the phone once', async () => {
